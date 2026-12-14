@@ -364,3 +364,30 @@ func TestHasLoadCheckConstraint(t *testing.T) {
 		t.Fatal("expected check violation")
 	}
 }
+
+func TestBloatNeedsEnoughLoadTests(t *testing.T) {
+	s := openTestStore(t)
+	// 4 load tests from 3 distinct testers, plus non-load tests so Enough holds.
+	for i, id := range []string{"t0", "t1", "t2", "t0"} {
+		tt := mk(id, 1)
+		tt.Load = &Load{BloatMs: float64(10 * (i + 1)), Grade: "A"}
+		insertAt(t, s, tt, ago(time.Hour))
+	}
+	for i := 0; i < 2; i++ {
+		insertAt(t, s, mk(fmt.Sprintf("n%d", i), 1), ago(time.Hour))
+	}
+	c := cellOf(t, s, Filter{Since: ago(24 * time.Hour)})
+	if !c.Enough || c.LoadTests != 4 || c.LoadTesters != 3 || c.BloatEnough || c.BloatMs != 0 {
+		t.Fatalf("got %+v", c)
+	}
+}
+
+func TestHasLoadRequiresAllLoadColumns(t *testing.T) {
+	s := openTestStore(t)
+	_, err := s.pool.Exec(context.Background(), `INSERT INTO tests (id, conn_type, country, state, city, isp, asn, tester_id,
+		sent, received, loss_pct, median_ms, p95_ms, jitter_ms, spikes, has_load, load_bloat_ms)
+		VALUES ('y','wifi','IN','S','C','I',1,'t',1,1,0,0,0,0,0,true,5)`)
+	if err == nil {
+		t.Fatal("expected check violation")
+	}
+}
