@@ -58,6 +58,10 @@ export default function App() {
           <a href="/licenses/chakra-petch-OFL.txt">Chakra Petch licence</a>,{' '}
           <a href="/licenses/jetbrains-mono-OFL.txt">JetBrains Mono licence</a>).
         </p>
+        <p>
+          This product includes GeoLite Data created by MaxMind, available from{' '}
+          <a href="https://www.maxmind.com">https://www.maxmind.com</a>.
+        </p>
       </footer>
     </>
   )
