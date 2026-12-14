@@ -33,7 +33,9 @@ function Legend({ metric }: { metric: Metric }) {
 
 export default function MapPage() {
   const [metric, setMetric] = useState<Metric>('loss')
-  const [timeWindow, setTimeWindow] = useState<MapWindow>('24h')
+  // Seven days by default: early on, 24 hours rarely has enough tests to
+  // colour a state.
+  const [timeWindow, setTimeWindow] = useState<MapWindow>('7d')
   const [conn, setConn] = useState<ConnType | ''>('')
   const [isp, setIsp] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
@@ -81,6 +83,11 @@ export default function MapPage() {
   const hoveredCell = hovered ? shown.get(hovered) : undefined
   const filtered = conn !== '' || isp !== ''
   const empty = !pending && !failed && (filtered ? shown.size === 0 : cells.length === 0)
+  // Tests exist but no state has reached the threshold yet, so the whole
+  // map is grey: say why, and how many tests there are so far.
+  const totals = cells.filter((c) => c.isp === '')
+  const thin = !pending && !failed && totals.length > 0 && !totals.some((c) => c.enough)
+  const testsSoFar = totals.reduce((n, c) => n + c.tests, 0)
 
   function closePanel() {
     setSelected(null)
@@ -150,6 +157,12 @@ export default function MapPage() {
             No tests yet. Be the first: <Link to="/">run a test</Link>.
           </p>
         ))}
+      {thin && !empty && (
+        <p className="notice">
+          States colour in once they have 5 tests from 3 different people. {testsSoFar}{' '}
+          {testsSoFar === 1 ? 'test' : 'tests'} so far — <Link to="/">run one</Link> and share Callout.
+        </p>
+      )}
       <p className="map-status" role="status">
         {updating ? 'Updating…' : ''}
       </p>

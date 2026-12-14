@@ -88,7 +88,7 @@ describe('MapPage', () => {
     await screen.findByRole('option', { name: 'Jio' })
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'ISP' }), 'Jio')
     respond([cell('Kerala', '', {}), cell('Kerala', 'Airtel', {})])
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Time window' }), '7d')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Time window' }), '24h')
     expect(await screen.findByText('No tests match these filters yet.')).toBeInTheDocument()
   })
 
@@ -98,7 +98,7 @@ describe('MapPage', () => {
     await screen.findByRole('option', { name: 'Jio' })
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'State' }), 'Maharashtra')
     mocks.getMap.mockReturnValue(new Promise(() => {}))
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Time window' }), '7d')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Time window' }), '24h')
     expect(screen.getByRole('status')).toHaveTextContent(/updating/i)
     expect(screen.getByRole('table', { name: /isps in maharashtra/i })).toHaveAttribute('aria-busy', 'true')
   })
@@ -134,10 +134,10 @@ describe('MapPage', () => {
   it('refetches when the window or connection type changes', async () => {
     respond(cells)
     renderPage()
-    await waitFor(() => expect(mocks.getMap).toHaveBeenCalledWith({ window: '24h', conn: '' }, undefined, undefined, expect.any(AbortSignal)))
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Time window' }), '7d')
+    await waitFor(() => expect(mocks.getMap).toHaveBeenCalledWith({ window: '7d', conn: '' }, undefined, undefined, expect.any(AbortSignal)))
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Time window' }), '24h')
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Connection' }), 'mobile')
-    await waitFor(() => expect(mocks.getMap).toHaveBeenLastCalledWith({ window: '7d', conn: 'mobile' }, undefined, undefined, expect.any(AbortSignal)))
+    await waitFor(() => expect(mocks.getMap).toHaveBeenLastCalledWith({ window: '24h', conn: 'mobile' }, undefined, undefined, expect.any(AbortSignal)))
   })
 
   it('opens the state panel for a chosen state and moves focus to it', async () => {
@@ -146,7 +146,7 @@ describe('MapPage', () => {
     await screen.findByRole('option', { name: 'Jio' })
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'State' }), 'Maharashtra')
     expect(screen.getByRole('heading', { name: 'Maharashtra' })).toHaveFocus()
-    await waitFor(() => expect(mocks.getHeatmap).toHaveBeenCalledWith('Maharashtra', { window: '24h', conn: '' }, undefined, undefined, expect.any(AbortSignal)))
+    await waitFor(() => expect(mocks.getHeatmap).toHaveBeenCalledWith('Maharashtra', { window: '7d', conn: '' }, undefined, undefined, expect.any(AbortSignal)))
 
     await userEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('heading', { name: 'Maharashtra' })).not.toBeInTheDocument()
@@ -167,6 +167,43 @@ describe('MapPage', () => {
     respond(cells)
     renderPage()
     expect(screen.getByText(/tap or click a state/i)).not.toHaveAttribute('aria-live')
+  })
+
+  it('defaults to the last 7 days, with 24 hours still available', async () => {
+    respond(cells)
+    renderPage()
+    const select = screen.getByRole('combobox', { name: 'Time window' })
+    expect(select).toHaveValue('7d')
+    expect(within(select).getByRole('option', { name: 'Last 24 hours' })).toBeInTheDocument()
+    await waitFor(() => expect(mocks.getMap).toHaveBeenCalledWith({ window: '7d', conn: '' }, undefined, undefined, expect.any(AbortSignal)))
+  })
+
+  it('explains the grey map when no state has enough tests yet', async () => {
+    respond([
+      cell('Goa', '', { enough: false, tests: 3, testers: 2 }),
+      cell('Goa', 'Jio', { enough: false, tests: 3, testers: 2 }),
+      cell('Kerala', '', { enough: false, tests: 4, testers: 1 }),
+    ])
+    renderPage()
+    const notice = await screen.findByText(/States colour in once/)
+    expect(notice).toHaveTextContent(
+      'States colour in once they have 5 tests from 3 different people. 7 tests so far — run one and share Callout.',
+    )
+    expect(within(notice).getByRole('link', { name: 'run one' })).toHaveAttribute('href', '/')
+  })
+
+  it('no threshold notice once a state colours in', async () => {
+    respond(cells)
+    renderPage()
+    await screen.findByRole('option', { name: 'Jio' })
+    expect(screen.queryByText(/States colour in once/)).not.toBeInTheDocument()
+  })
+
+  it('no threshold notice when there are no tests at all', async () => {
+    respond([])
+    renderPage()
+    await screen.findByText(/no tests yet/i)
+    expect(screen.queryByText(/States colour in once/)).not.toBeInTheDocument()
   })
 
   it('reports a failed load', async () => {
