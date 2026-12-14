@@ -163,6 +163,56 @@ describe('TestPage', () => {
     expect(signal?.aborted).toBe(true)
   })
 
+  it('stops the test and asks to keep the tab open when the tab is hidden', async () => {
+    const user = userEvent.setup()
+    let signal: AbortSignal | undefined
+    mocks.runTest.mockImplementation(
+      (_c, _l, _p, opts: { signal?: AbortSignal }) =>
+        new Promise<TestOutcome>((resolve) => {
+          signal = opts.signal
+          // Like runTest: aborting closes the connection and ends the test.
+          signal?.addEventListener('abort', () => resolve({ kind: 'error', message: 'The test was stopped.' }))
+        }),
+    )
+    renderAt('/?conn=mobile')
+    await user.click(startButton())
+    expect(signal?.aborted).toBe(false)
+
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    try {
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    } finally {
+      visibility.mockRestore()
+    }
+    expect(signal?.aborted).toBe(true)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Keep this tab open until the test finishes.')
+    expect(startButton()).toBeEnabled()
+  })
+
+  it('ignores the tab being shown again, and hidden tabs when no test runs', async () => {
+    const user = userEvent.setup()
+    let signal: AbortSignal | undefined
+    mocks.runTest.mockImplementation((_c, _l, _p, opts: { signal?: AbortSignal }) => {
+      signal = opts.signal
+      return new Promise<TestOutcome>(() => {})
+    })
+    renderAt('/?conn=wifi')
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    visibility.mockReturnValue('visible')
+    await user.click(startButton())
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    visibility.mockRestore()
+    expect(signal?.aborted).toBe(false)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('shows an error if the test client throws', async () => {
     const user = userEvent.setup()
     mocks.runTest.mockRejectedValue(new Error('boom'))

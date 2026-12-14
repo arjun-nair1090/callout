@@ -32,6 +32,12 @@ const IDLE_PROBES = 600
 const LOAD_WARMUP = 20
 
 const MSG_START_FAILED = 'Something went wrong starting the test. Try again.'
+const MSG_KEEP_OPEN = 'Keep this tab open until the test finishes.'
+
+// The abort reason when the tab is hidden mid-test. Browsers throttle or stop
+// a hidden tab, so its unanswered probes would read as packet loss; the test
+// is stopped instead, which closes the connection so nothing is stored.
+const HIDDEN = 'hidden'
 
 type Status = { kind: 'ready' } | { kind: 'running' } | { kind: 'udp-blocked' } | { kind: 'error'; message: string }
 
@@ -147,6 +153,16 @@ export default function TestPage() {
 
   const running = status.kind === 'running'
 
+  // Hiding the tab (switching apps on a phone) stops a running test.
+  useEffect(() => {
+    if (!running) return
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') abortRef.current?.abort(HIDDEN)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [running])
+
   const pickConn = (c: ConnType) => {
     setConn(c)
     if (!loadTouched) setLoad(defaultLoadFor(c))
@@ -163,6 +179,11 @@ export default function TestPage() {
       out = await runTest(conn, load, setProgress, { signal: ctrl.signal })
     } catch {
       out = { kind: 'error', message: MSG_START_FAILED }
+    }
+    if (ctrl.signal.aborted && ctrl.signal.reason === HIDDEN) {
+      abortRef.current = null
+      setStatus({ kind: 'error', message: MSG_KEEP_OPEN })
+      return
     }
     if (ctrl.signal.aborted) return
     abortRef.current = null
