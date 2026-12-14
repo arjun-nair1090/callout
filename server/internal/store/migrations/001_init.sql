@@ -24,7 +24,14 @@ CREATE TABLE tests (
     load_down_mbps      double precision,
     load_up_mbps        double precision,
     load_grade          text,
-    load_skip       text NOT NULL DEFAULT '' CHECK (load_skip IN ('', 'off', 'busy', 'budget', 'disabled'))
+    load_skip       text NOT NULL DEFAULT '' CHECK (load_skip IN ('', 'off', 'busy', 'budget', 'disabled')),
+    CONSTRAINT has_load_matches_columns CHECK (
+        (has_load AND num_nonnulls(load_down_median_ms, load_up_median_ms, load_down_loss_pct, load_up_loss_pct,
+            load_bloat_ms, load_down_mbps, load_up_mbps, load_grade) = 8)
+        OR
+        (NOT has_load AND num_nonnulls(load_down_median_ms, load_up_median_ms, load_down_loss_pct, load_up_loss_pct,
+            load_bloat_ms, load_down_mbps, load_up_mbps, load_grade) = 0)
+    )
 );
 
 CREATE INDEX tests_created_at_idx ON tests (created_at);

@@ -299,6 +299,9 @@ func (s *Store) MapCells(ctx context.Context, f Filter) ([]Cell, error) {
 
 // Peers aggregates the other tests from the same state and ISP.
 func (s *Store) Peers(ctx context.Context, f Filter, state, isp, excludeID string) (Agg, error) {
+	if isp == "" {
+		return Agg{}, nil // unknown ISP has no peer group
+	}
 	a, err := scanAgg(s.pool.QueryRow(ctx, `SELECT `+aggColumns+`
 		FROM tests WHERE `+aggWhere+` AND state = $3 AND isp = $4 AND id <> $5`,
 		f.Since, f.ConnType, state, isp, excludeID))
