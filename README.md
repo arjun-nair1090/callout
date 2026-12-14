@@ -138,8 +138,8 @@ IP, which works through home NAT and mobile carrier-grade NAT.
 After the last probe the server waits 1 s for late echoes and then summarises each phase.
 
 **Busy-line test.** This is a checkbox that is on by default for Wi-Fi and cable and off for mobile data,
-because it uses data (the page says about 50 to 300 MB). The server issues a one-time 128-bit token with the
-test. During `download` the browser runs 4 parallel streams from `GET /api/load/down`; during `upload` it
+because it uses data: 10 s of download and 10 s of upload at full speed, which is up to ~1 GB or more on
+fast fibre. The server issues a one-time 128-bit token with the test. During `download` the browser runs 4 parallel streams from `GET /api/load/down`; during `upload` it
 runs 4 parallel streams to `POST /api/load/up`. The load endpoints accept only the current test's token,
 only during the matching phase, at most **4 streams per direction**, and each request for at most **12 s**.
 Download data is random, so nothing on the path can compress it. Mbps excludes the first second of each

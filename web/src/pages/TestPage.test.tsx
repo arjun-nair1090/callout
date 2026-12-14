@@ -58,6 +58,11 @@ describe('TestPage', () => {
     expect(busyLine()).toBeChecked()
   })
 
+  it('is honest about the data the busy-line test uses', () => {
+    renderAt()
+    expect(busyLine().closest('label')).toHaveTextContent('uses up to ~1 GB or more on fast fibre')
+  })
+
   it('user choice survives type change', async () => {
     const user = userEvent.setup()
     renderAt()

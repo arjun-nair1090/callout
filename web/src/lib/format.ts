@@ -29,7 +29,8 @@ export function formatPct(n: number): string {
   return `${n.toFixed(1)}%`
 }
 
-// The busy-line phase uses 50–300 MB, so it is off by default on mobile data.
+// The busy-line phase loads the line at full speed for 20 s, up to ~1 GB or
+// more on fast fibre, so it is off by default on mobile data.
 export function defaultLoadFor(c: ConnType): boolean {
   return c !== 'mobile'
 }

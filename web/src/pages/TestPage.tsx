@@ -254,7 +254,7 @@ export default function TestPage() {
           }}
         />
         <span>
-          <strong>Busy-line test:</strong> checks lag while your line is busy (adds 20 s, uses ~50–300 MB)
+          <strong>Busy-line test:</strong> checks lag while your line is busy (adds 20 s, uses up to ~1 GB or more on fast fibre)
         </span>
       </label>
 
