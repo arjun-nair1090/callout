@@ -18,7 +18,8 @@ const dateFmt = new Intl.DateTimeFormat('en-IN', {
 })
 
 function formatWhen(iso: string): string {
-  return `${dateFmt.format(new Date(iso))} IST`
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : `${dateFmt.format(d)} IST`
 }
 
 const SKIP_TEXT: Record<Exclude<LoadSkip, '' | 'off'>, string> = {
@@ -74,7 +75,7 @@ function LagUnderLoad({ t }: { t: TestResult }) {
       ) : t.loadSkip === '' ? (
         <p>No busy-line result for this test.</p>
       ) : (
-        <p>{SKIP_TEXT[t.loadSkip]}</p>
+        SKIP_TEXT[t.loadSkip] && <p>{SKIP_TEXT[t.loadSkip]}</p>
       )}
     </section>
   )
@@ -82,10 +83,23 @@ function LagUnderLoad({ t }: { t: TestResult }) {
 
 type State = { status: 'loading' } | { status: 'notfound' } | { status: 'error'; message: string } | { status: 'ok'; t: TestResult }
 
+// Keyed by id so a different test never shows another test's numbers.
 export default function ResultPage() {
   const { id = '' } = useParams()
+  return <ResultView key={id} id={id} />
+}
+
+type CopyState = 'idle' | 'copied' | 'failed'
+
+function ResultView({ id }: { id: string }) {
   const [state, setState] = useState<State>({ status: 'loading' })
-  const [copied, setCopied] = useState(false)
+  const [copy, setCopy] = useState<CopyState>('idle')
+
+  useEffect(() => {
+    if (copy === 'idle') return
+    const timer = setTimeout(() => setCopy('idle'), 2000)
+    return () => clearTimeout(timer)
+  }, [copy])
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -100,12 +114,12 @@ export default function ResultPage() {
     return () => ctrl.abort()
   }, [id])
 
-  async function copy() {
+  async function copyLink() {
     try {
       await navigator.clipboard.writeText(location.href)
-      setCopied(true)
+      setCopy('copied')
     } catch {
-      // clipboard unavailable; leave the button as is
+      setCopy('failed')
     }
   }
 
@@ -140,7 +154,7 @@ export default function ResultPage() {
   return (
     <main className="page">
       <h1>
-        {t.isp} · {t.state} · {CONN_LABEL[t.connType]} · {formatWhen(t.createdAt)}
+        {[t.isp, t.state, CONN_LABEL[t.connType], formatWhen(t.createdAt)].filter(Boolean).join(' · ')}
       </h1>
 
       <dl className="stats big-stats">
@@ -180,9 +194,10 @@ export default function ResultPage() {
       <p className="verdict">{t.verdict.text}</p>
 
       <div className="result-actions">
-        <button type="button" className="start" onClick={copy}>
-          {copied ? 'Copied' : 'Copy link to send your ISP'}
+        <button type="button" className="start" onClick={copyLink}>
+          {copy === 'copied' ? 'Copied' : 'Copy link to send your ISP'}
         </button>
+        {copy === 'failed' && <span role="status">Couldn't copy. Copy the link from your address bar.</span>}
         <Link to="/">Run another test</Link>
       </div>
     </main>

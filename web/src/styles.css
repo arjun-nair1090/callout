@@ -359,7 +359,7 @@ h1 {
 
 .load-bars li {
   display: grid;
-  grid-template-columns: 9.5em 1fr 5em;
+  grid-template-columns: minmax(5.5em, 9.5em) minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
 }

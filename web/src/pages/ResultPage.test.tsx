@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../lib/api'
 import type { TestResult } from '../lib/api'
@@ -163,5 +163,88 @@ describe('ResultPage', () => {
       </MemoryRouter>,
     )
     expect(await screen.findByText("This test doesn't exist.")).toBeInTheDocument()
+  })
+
+  it('copy failure shows a hint, and Copied resets after 2 s', async () => {
+    const user = userEvent.setup()
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'))
+    renderResult()
+    await user.click(await screen.findByRole('button', { name: 'Copy link to send your ISP' }))
+    expect(await screen.findByText("Couldn't copy. Copy the link from your address bar.")).toBeInTheDocument()
+    write.mockResolvedValue()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      await user.click(screen.getByRole('button', { name: 'Copy link to send your ISP' }))
+      expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2100)
+      })
+      expect(screen.getByRole('button', { name: 'Copy link to send your ISP' })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows Loading, not the old result, when the id changes', async () => {
+    let go: (to: string) => void = () => {}
+    function Nav() {
+      const nav = useNavigate()
+      go = (to) => void nav(to)
+      return null
+    }
+    mocks.getTest.mockResolvedValueOnce(base)
+    render(
+      <MemoryRouter initialEntries={['/r/abc']}>
+        <Nav />
+        <Routes>
+          <Route path="/r/:id" element={<ResultPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('3.2%')).toBeInTheDocument()
+    mocks.getTest.mockReturnValueOnce(new Promise(() => {}))
+    act(() => go('/r/other'))
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.queryByText('3.2%')).not.toBeInTheDocument()
+  })
+
+  it('generic fetch error shows an alert', async () => {
+    mocks.getTest.mockRejectedValue(new TypeError('Failed to fetch'))
+    render(
+      <MemoryRouter initialEntries={['/r/abc']}>
+        <Routes>
+          <Route path="/r/:id" element={<ResultPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't reach the server. Try again.")
+  })
+
+  it('loadSkip empty with no load result', async () => {
+    renderResult({ load: null, loadSkip: '' })
+    expect(await screen.findByText('No busy-line result for this test.')).toBeInTheDocument()
+  })
+
+  it('hides loss under load when both are 0', async () => {
+    renderResult({ load: { ...base.load!, downLossPct: 0, upLossPct: 0 } })
+    await screen.findByText('3.2%')
+    expect(screen.queryByText(/Loss under load/)).not.toBeInTheDocument()
+  })
+
+  it('renders verdict HTML literally', async () => {
+    renderResult({ verdict: { kind: 'x', text: 'Try <b>x</b> now' } })
+    expect(await screen.findByText('Try <b>x</b> now')).toBeInTheDocument()
+  })
+
+  it('invalid createdAt renders the header without the date', async () => {
+    renderResult({ createdAt: 'garbage' })
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(/^Jio · Maharashtra · Wi-Fi$/)
+  })
+
+  it('unknown loadSkip renders no extra paragraph', async () => {
+    renderResult({ load: null, loadSkip: 'weird' as TestResult['loadSkip'] })
+    await screen.findByText('3.2%')
+    const section = screen.getByRole('heading', { name: 'Lag under load' }).parentElement!
+    expect(section.querySelectorAll('p')).toHaveLength(0)
   })
 })
