@@ -1,16 +1,18 @@
-// Package rtc answers a browser's WebRTC offer, waits for the unreliable
-// "probe" DataChannel the browser creates, runs a probe session over it and
-// manages the session's lifetime.
+// Package rtc answers a browser's WebRTC offer, waits for the two DataChannels
+// the browser creates (an unreliable "probe" channel and a reliable "control"
+// channel), runs a probe session over them and manages the session's lifetime.
 package rtc
 
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"sync"
 	"time"
 
 	"github.com/pion/ice/v4"
+	"github.com/pion/logging"
 	"github.com/pion/webrtc/v4"
 
 	"github.com/arjun-nair1090/callout/server/internal/probe"
@@ -32,24 +34,43 @@ type StartOpts struct {
 	Load        bool
 	BeforePhase func(name string) bool
 	// Ended is called exactly once for every Start call, however the session
-	// ends. When Start returns an error, Ended has been called already.
+	// ends. When Start returns an error, Ended has already been called
+	// (synchronously) by the time Start returns. On a completed run Ended
+	// fires when the probe run returns, BEFORE Done is called, so Done must
+	// not depend on anything Ended tears down.
 	Ended func()
 	// Done receives the result of a completed run and returns the test ID
 	// sent to the client. It is not called when the run doesn't complete.
+	// If it returns an error, no test ID is sent and the session closes.
 	Done func(probe.Result) (testID string, err error)
 }
 
-// ErrBusy is returned by Start when MaxSessions sessions are active.
-var ErrBusy = errors.New("rtc: too many active tests")
+// Errors returned by Start. Start's errors never carry Pion's error text,
+// which can contain the client's candidate addresses; callers must still not
+// log the error text of Start alongside request data.
+var (
+	// ErrBusy is returned when MaxSessions sessions are active.
+	ErrBusy = errors.New("rtc: too many active tests")
+	// ErrBadOffer is returned when the offer cannot be negotiated.
+	ErrBadOffer = errors.New("rtc: bad offer")
+)
 
-var errClosed = errors.New("rtc: server closed")
+var (
+	errClosed        = errors.New("rtc: server closed")
+	errGatherTimeout = errors.New("rtc: ICE gathering timed out")
+	errBadPublicIP   = errors.New("rtc: PublicIP is not an IP address")
+)
 
 const (
-	channelLabel = "probe"
+	probeLabel   = "probe"
+	controlLabel = "control"
 	// doneLinger keeps the connection up after the done message so it
 	// reaches the client before the connection closes.
 	doneLinger = time.Second
 )
+
+// quiet makes Pion never print anything.
+var quiet = &logging.DefaultLoggerFactory{Writer: io.Discard, DefaultLogLevel: logging.LogLevelDisabled}
 
 // Server owns the shared WebRTC API and UDP port, and all live sessions.
 type Server struct {
@@ -74,18 +95,29 @@ func NewServer(cfg Config) (*Server, error) {
 	if cfg.Probe == nil {
 		cfg.Probe = probe.DefaultConfig
 	}
+	if cfg.PublicIP != "" && net.ParseIP(cfg.PublicIP) == nil {
+		return nil, errBadPublicIP
+	}
 
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: cfg.UDPPort})
 	if err != nil {
 		return nil, err
 	}
-	mux := webrtc.NewICEUDPMux(nil, conn)
+	mux := webrtc.NewICEUDPMux(quiet.NewLogger("ice"), conn)
 
-	var se webrtc.SettingEngine
+	se := webrtc.SettingEngine{LoggerFactory: quiet}
 	se.SetICEUDPMux(mux)
 	se.SetIncludeLoopbackCandidate(cfg.IncludeLoopback)
 	if cfg.PublicIP != "" {
-		se.SetNAT1To1IPs([]string{cfg.PublicIP}, webrtc.ICECandidateTypeHost)
+		err := se.SetICEAddressRewriteRules(webrtc.ICEAddressRewriteRule{
+			External:        []string{cfg.PublicIP},
+			AsCandidateType: webrtc.ICECandidateTypeHost,
+			Mode:            webrtc.ICEAddressRewriteReplace,
+		})
+		if err != nil {
+			_ = mux.Close()
+			return nil, err
+		}
 	}
 
 	return &Server{
@@ -126,8 +158,8 @@ func (s *Server) Close() error {
 }
 
 // Start answers offerSDP and returns the complete (non-trickle) answer SDP.
-// The probe run continues in the background once the client's "probe"
-// channel opens.
+// The probe run continues in the background once the client's "probe" and
+// "control" channels are open.
 func (s *Server) Start(offerSDP string, o StartOpts) (string, error) {
 	ended := sync.OnceFunc(func() {
 		if o.Ended != nil {
@@ -141,7 +173,10 @@ func (s *Server) Start(offerSDP string, o StartOpts) (string, error) {
 		return "", err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	ss := &session{srv: s, opts: o, ended: ended, pc: pc, ctx: ctx, cancel: cancel, opened: make(chan struct{})}
+	ss := &session{
+		srv: s, opts: o, ended: ended, pc: pc, ctx: ctx, cancel: cancel,
+		probeOpen: make(chan struct{}), controlOpen: make(chan struct{}),
+	}
 
 	s.mu.Lock()
 	switch {
@@ -182,11 +217,13 @@ type session struct {
 	pc        *webrtc.PeerConnection
 	closeOnce sync.Once
 
-	// Set in the DataChannel callback before opened is closed.
-	channelOnce sync.Once
-	dc          *webrtc.DataChannel
-	probe       *probe.Session
-	opened      chan struct{}
+	// The accepted channels. Each is set in the DataChannel callback before
+	// its open channel is closed, and read only after that.
+	mu          sync.Mutex
+	probeDC     *webrtc.DataChannel
+	controlDC   *webrtc.DataChannel
+	probeOpen   chan struct{}
+	controlOpen chan struct{}
 }
 
 // negotiate answers the offer and returns the answer SDP once ICE gathering
@@ -201,70 +238,110 @@ func (ss *session) negotiate(offerSDP string) (string, error) {
 			ss.cancel()
 		}
 	})
-	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
-		if dc.Label() != channelLabel {
-			return
-		}
-		ss.channelOnce.Do(func() { ss.attach(dc) })
-	})
+	pc.OnDataChannel(ss.accept)
 
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offerSDP}); err != nil {
-		return "", err
+		return "", ErrBadOffer
 	}
 	answer, err := pc.CreateAnswer(nil)
 	if err != nil {
-		return "", err
+		return "", ErrBadOffer
 	}
 	gathered := webrtc.GatheringCompletePromise(pc)
 	if err := pc.SetLocalDescription(answer); err != nil {
-		return "", err
+		return "", ErrBadOffer
 	}
 	timer := time.NewTimer(ss.srv.cfg.OpenTimeout)
 	defer timer.Stop()
 	select {
 	case <-gathered:
 	case <-ss.ctx.Done():
-		return "", ss.ctx.Err()
+		return "", errClosed
 	case <-timer.C:
-		return "", errors.New("rtc: ICE gathering timed out")
+		return "", errGatherTimeout
 	}
 	return pc.LocalDescription().SDP, nil
 }
 
-// attach wires the client's probe channel to a new probe session.
-func (ss *session) attach(dc *webrtc.DataChannel) {
-	ss.dc = dc
-	ss.probe = probe.NewSession(ss.srv.cfg.Probe(ss.opts.Load), dc, probe.Hooks{
-		BeforePhase: ss.opts.BeforePhase,
-		Ended:       ss.ended,
-	})
-	ps := ss.probe
-	dc.OnMessage(func(m webrtc.DataChannelMessage) {
-		if !m.IsString {
-			ps.HandleEcho(m.Data)
-		}
-	})
+// accept takes the first valid "probe" (unordered, no retransmits) and the
+// first valid "control" (ordered, reliable) channel; anything else is ignored.
+func (ss *session) accept(dc *webrtc.DataChannel) {
+	var slot **webrtc.DataChannel
+	var opened chan struct{}
+	switch {
+	case dc.Label() == probeLabel && isUnreliable(dc):
+		slot, opened = &ss.probeDC, ss.probeOpen
+	case dc.Label() == controlLabel && isReliable(dc):
+		slot, opened = &ss.controlDC, ss.controlOpen
+	default:
+		return
+	}
+
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if *slot != nil {
+		return
+	}
+	*slot = dc
 	dc.OnClose(ss.cancel)
-	dc.OnOpen(sync.OnceFunc(func() { close(ss.opened) }))
+	dc.OnOpen(sync.OnceFunc(func() { close(opened) }))
 }
 
-// run waits for the channel to open, runs the probe session, reports the
+func isUnreliable(dc *webrtc.DataChannel) bool {
+	rt := dc.MaxRetransmits()
+	return !dc.Ordered() && rt != nil && *rt == 0 && dc.MaxPacketLifeTime() == nil
+}
+
+func isReliable(dc *webrtc.DataChannel) bool {
+	return dc.Ordered() && dc.MaxRetransmits() == nil && dc.MaxPacketLifeTime() == nil
+}
+
+// router sends probes on the unreliable channel and every other message on
+// the reliable one, so a lost datagram can't lose a phase change or the
+// test ID.
+type router struct {
+	probe, control *webrtc.DataChannel
+}
+
+func (r router) Send(b []byte) error {
+	if len(b) > 0 && b[0] == probe.MsgProbe {
+		return r.probe.Send(b)
+	}
+	return r.control.Send(b)
+}
+
+// run waits for both channels to open, runs the probe session, reports the
 // result and closes the session.
 func (ss *session) run() {
 	defer ss.close()
 
 	timer := time.NewTimer(ss.srv.cfg.OpenTimeout)
-	select {
-	case <-ss.opened:
-		timer.Stop()
-	case <-timer.C:
-		return
-	case <-ss.ctx.Done():
-		timer.Stop()
-		return
+	defer timer.Stop()
+	for _, opened := range []chan struct{}{ss.probeOpen, ss.controlOpen} {
+		select {
+		case <-opened:
+		case <-timer.C:
+			return
+		case <-ss.ctx.Done():
+			return
+		}
 	}
 
-	res, err := ss.probe.Run(ss.ctx)
+	ss.mu.Lock()
+	out := router{probe: ss.probeDC, control: ss.controlDC}
+	ss.mu.Unlock()
+
+	ps := probe.NewSession(ss.srv.cfg.Probe(ss.opts.Load), out, probe.Hooks{
+		BeforePhase: ss.opts.BeforePhase,
+		Ended:       ss.ended,
+	})
+	out.probe.OnMessage(func(m webrtc.DataChannelMessage) {
+		if !m.IsString {
+			ps.HandleEcho(m.Data)
+		}
+	})
+
+	res, err := ps.Run(ss.ctx)
 	if err != nil || ss.opts.Done == nil {
 		return
 	}
@@ -272,7 +349,7 @@ func (ss *session) run() {
 	if err != nil {
 		return
 	}
-	if err := ss.dc.Send(probe.EncodeDone(id)); err != nil {
+	if err := out.Send(probe.EncodeDone(id)); err != nil {
 		return
 	}
 	linger := time.NewTimer(doneLinger)
