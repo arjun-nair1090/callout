@@ -1,17 +1,8 @@
-import { Link, NavLink, Route, Routes, useParams } from 'react-router-dom'
+import { Link, NavLink, Route, Routes } from 'react-router-dom'
+import ResultPage from './pages/ResultPage'
 import TestPage from './pages/TestPage'
 
-// Placeholders until the result and map pages are built.
-function ResultPage() {
-  const { id } = useParams()
-  return (
-    <main className="page">
-      <h1>Result</h1>
-      <p className="lede">Test {id}</p>
-    </main>
-  )
-}
-
+// Placeholder until the map page is built.
 function MapPage() {
   return (
     <main className="page">
