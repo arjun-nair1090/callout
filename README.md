@@ -3,8 +3,9 @@
 **Test your connection to Mumbai, where Indian game servers are, in 30 seconds in the browser.**
 
 Callout measures packet loss, ping, jitter and lag under load over UDP, then compares you with other testers
-on the same ISP in the same state to help tell whether the lag comes from your Wi-Fi or home line or from
-your ISP. Every test feeds an anonymised live map of India.
+on the same ISP in the same state, on the same kind of connection, to help tell whether the lag comes from
+your own setup (Wi-Fi, home line or phone signal) or from your ISP. Every test feeds an anonymised live map of
+India.
 
 <!--
   TODO(deploy): replace <your-pages-url> with the Cloudflare Pages URL, then uncomment these two links.
@@ -35,14 +36,15 @@ is hidden.
 ## What you get
 
 - **A shareable result page** (`/r/<id>`) with packet loss, median ping, jitter and lag spikes, compared with
-  other testers on the same ISP in the same state over the last 24 hours, plus a one-paragraph verdict such
-  as "the problem is most likely your Wi-Fi or home line, not Airtel" or "others on Jio in Maharashtra are
-  losing packets too". It has a "Copy link to send your ISP" button.
+  other testers on the same ISP in the same state, on mobile data or on broadband like you, over the 24 hours
+  before your test, plus a one-paragraph verdict such as "the problem is most likely your Wi-Fi or home line,
+  not Airtel" or "others on Jio mobile in Maharashtra are losing packets too". It has a "Copy link to send
+  your ISP" button.
 - **A lag-under-load grade (A+ to F)** from an optional busy-line test: ping is measured while your line is
   saturated, which shows bufferbloat, the most common home cause of "it lags whenever someone streams".
 - **A public map of India** coloured by packet loss, ping or lag under load for each state and ISP, with
-  filters for the time window (24 h or 7 days), connection type and ISP, and an hour-of-day heatmap (IST) per
-  state that shows evening congestion.
+  filters for the time window (7 days by default, or 24 h), connection type and ISP, and an hour-of-day
+  heatmap (IST) per state that shows evening congestion.
 
 No install, no account, and it works on phones.
 
@@ -52,9 +54,10 @@ Indian gamers who get lag and packet loss have no evidence of where it comes fro
 game; the game says it's the ISP. A browser can't run a traceroute, but two things can still separate "my
 home" from "my ISP":
 
-1. **Comparison with other people on the same ISP in the same state.** If you lose 4% of packets and
-   everyone else on your ISP nearby loses 0.2%, the problem is probably your Wi-Fi or home line. If they are
-   all losing packets, it's the ISP.
+1. **Comparison with other people on the same ISP in the same state, on the same kind of connection.** If you
+   lose 4% of packets and everyone else on your ISP nearby loses 0.2%, the problem is probably your Wi-Fi or
+   home line (or, on mobile data, your phone's signal or location). If they are all losing packets, it's the
+   ISP.
 2. **A busy-line test.** If your ping is fine when the line is idle but rises by hundreds of milliseconds
    when the line is loaded, the problem is bufferbloat, usually in your router, which you can often fix with SQM
    or Smart QoS.
@@ -175,17 +178,32 @@ never the only cue. Cells below the [publication threshold](#the-map) are grey, 
 ### Verdicts
 
 The result page's verdict follows the first rule that matches. "Peers" are other tests on the same ISP in
-the same state in the last 24 hours, and the comparison is used only when there are enough of them
-(5 tests from 3 testers).
+the same state and the same **connection class** (mobile data, or broadband: Wi-Fi and cable together),
+from the 24 hours before the test. Mobile data and home broadband on the same ISP are never mixed: Jio's 4G
+and JioFiber share one network number, and so do Airtel's mobile and broadband, but they behave too
+differently to compare. Because the window ends at the test, a shared result link shows the same comparison
+whenever it is opened. The comparison is used only when there are enough peers (5 tests from 3 testers),
+and a test whose ISP couldn't be identified is never compared.
 
 | Verdict | When |
 | --- | --- |
-| Probably your home line or Wi-Fi | Your loss is ≥ 1% and about 3× your peers' median loss or more. |
+| Probably your own connection | Your loss is ≥ 1% and about 3× your peers' median loss or more. |
 | Probably your ISP | Your loss is ≥ 1% and your peers' median loss is also ≥ 1%. |
 | Losing packets | Your loss is ≥ 1%, but neither rule above applies, or there aren't enough peers yet. |
 | Bufferbloat | Lag-under-load grade C, D or F. |
 | Lag spikes | 10 or more spikes. |
 | Clean | Anything else. |
+
+The wording names the likely local cause for the connection you chose:
+
+| Connection | "Probably your own connection" says | Lag spikes are usually |
+| --- | --- | --- |
+| Wi-Fi | your Wi-Fi or home line (try a cable to confirm) | someone else using the internet, or Wi-Fi interference |
+| Cable | your home line or router | someone else using the internet |
+| Mobile data | your phone's signal or location (try again from another spot) | your phone's signal or location |
+
+For bufferbloat, Wi-Fi and cable tests are pointed at SQM or Smart QoS in the router; mobile data tests are
+told to pause other downloads and streams on the phone.
 
 ## The map
 
@@ -195,24 +213,31 @@ the same state in the last 24 hours, and the comparison is used only when there 
 - A cell is published only with **at least 5 tests from at least 3 distinct testers** in the window. Lag under
   load has its own threshold, counted over busy-line tests only. Below the threshold the API returns only
   the cell's test counts, with its numbers zeroed, and the map shows it grey as "not enough data".
-- Windows are the last 24 hours or the last 7 days. Testers are counted per IST day, because tester IDs
+- Windows are the last 7 days (the default) or the last 24 hours. Testers are counted per IST day, because tester IDs
   change daily (see below). Over 7 days the same person on two days therefore counts twice. That slightly
   overcounts, and it's accepted.
 - The hour-of-day heatmap groups a state's tests by ISP and IST hour, with the same thresholds per cell.
-- Only tests located in India with a known state appear on the map.
+- Only tests located in India with a known state appear on the map. A test whose ISP couldn't be identified
+  counts towards its state's total but forms no ISP cell, heatmap row or ISP filter entry.
+- While no state has reached the threshold, the map says so: states colour in once they have 5 tests from
+  3 different people, and it shows how many tests there are so far.
 
 ## Privacy
 
-**No IP address is ever stored or logged.** The server uses the request's IP for two things during
-`POST /api/test/start`, and then drops it:
+**Callout's server never stores or logs an IP address.** (The website itself is static files on Cloudflare
+Pages, which, like any web host, sees the IP addresses of the browsers that load it.) The server uses the
+request's IP for two things during `POST /api/test/start`, and then drops it:
 
 1. **A GeoLite2 lookup**, which gives the country, state, city (if the database has one), ASN and ISP name.
    The ISP's AS organisation name is mapped to a familiar brand (Jio, Airtel, BSNL, Vi, ACT and others).
 2. **A tester ID**: the first 128 bits of HMAC-SHA256 of the IP under a 32-byte random secret. The secret
    exists only in the server's memory and is replaced at IST midnight (and whenever the server restarts).
    Once it is gone, a stored ID can't be turned back into an IP or linked to the same person on another
-   day. An **IPv6 address is hashed by its /64 prefix**, because Indian mobile carriers give each device
-   many addresses and one phone shouldn't count as many testers.
+   day. When a client arrives over IPv6, its **address is hashed by its /64 prefix**, because Indian mobile
+   carriers give each device many addresses and one phone shouldn't count as many testers. The documented
+   deployment is IPv4-only (the VM has a public IPv4 address and the DuckDNS name only an IPv4 record), so
+   in practice every client arrives over IPv4, and people behind carrier-grade NAT who share one public
+   address also share a tester ID and a rate limit.
 
 The tester ID is used for the map's distinct-tester threshold and for the rate limit of **10 tests per hour**
 (a test the server fails to start isn't counted).
@@ -243,6 +268,8 @@ This is enforced in the code, not just promised:
 - Caddy has no access log, and the Caddyfile excludes its error, reverse-proxy and TLS loggers, which
   would print addresses
 
+A test that doesn't finish (the tab is closed or hidden, or the connection drops) is not stored.
+
 A result page is public to anyone who has its link. It shows the ISP, state, connection type and time; the
 API response for it also includes the city.
 
@@ -255,13 +282,17 @@ A public map that calls out ISPs has to be fair to them, and to the people using
 - **No colour on thin data.** The 5-test, 3-tester threshold, medians rather than means, and the
   10-tests-per-hour rate limit stop one person or one bad evening from painting an ISP red.
 - **An ISP is blamed only on evidence.** The verdict says "your ISP" only when enough other testers on the
-  same ISP in the same state are losing packets too.
+  same ISP in the same state, on the same class of connection, are losing packets too.
 - **At most 2 busy-line phases run at once, server-wide.** This is `CALLOUT_MAX_LOAD_SESSIONS`, default 2; 0
   turns the busy-line test off. It limits how much load traffic shares the server's link with everyone
   else's probes. A test that can't get a slot runs idle-only and says so, rather than queuing.
-- **Monthly egress cap.** The server counts busy-line download bytes for each UTC month. Once the count
-  reaches `CALLOUT_EGRESS_CAP_GB` (default 8000 GB, under Oracle's free 10 TB), new tests skip the busy-line
-  phase, so the free hosting can never start costing money. The cap is checked when each test starts.
+- **Monthly egress cap, paced over the month.** The server counts busy-line download bytes for each UTC
+  month, against `CALLOUT_EGRESS_CAP_GB` (default 8000 GB, under Oracle's free 10 TB), so the free hosting
+  can never start costing money. The budget is spread over the month: a test may run the busy-line phase
+  only while this month's count is below the cap × the fraction of the UTC month gone, plus a burst
+  allowance of 5% of the cap, and never above the cap itself. On the 1st that allows 5% of the cap
+  (400 GB by default); by mid-month, 55%. So a burst of popularity can't spend the whole month's budget
+  in a day. The check runs when each test starts; above it, tests run idle-only and say so.
 - **Capacity.** At most 50 tests run at once (`CALLOUT_MAX_SESSIONS`). Beyond that, people see "busy, try
   again in a minute" instead of a degraded measurement.
 
@@ -272,8 +303,8 @@ A public map that calls out ISPs has to be fair to them, and to the people using
   different peering. Callout doesn't measure any game's servers, so a clean result is strong evidence about
   your line and ISP, not a guarantee for one specific game.
 - **Browser overhead.** The probes go through the browser's WebRTC stack (SCTP over DTLS) and the page's
-  JavaScript. That adds a little latency and jitter that a native game client wouldn't have, and a tab in
-  the background may be slowed down by the browser.
+  JavaScript. That adds a little latency and jitter that a native game client wouldn't have. Browsers slow
+  down hidden tabs, so the test stops (and stores nothing) if its tab is hidden before it finishes.
 - **Wi-Fi or line?** The test measures everything between the device and Mumbai, including your Wi-Fi.
   Connection type is whatever you selected, and the server can't verify it. Testing again on a cable is the
   best way to separate the two.
@@ -307,8 +338,11 @@ A public map that calls out ISPs has to be fair to them, and to the people using
 server/   Go: cmd/callout (server), cmd/seed (dev data), internal/{probe,stats,rtc,load,api,store,privacy,geo,verdict}
 web/      React site: test page, result page, map
 deploy/   docker-compose.yml, Caddyfile, dev and smoke-test compose files, RUNBOOK.md
-docs/     design spec and screenshots
+docs/     design.md (the design) and screenshots
 ```
+
+[docs/design.md](docs/design.md) explains the design: the problem, the approaches considered, how the test
+measures, and how privacy and fairness are handled.
 
 ## Run locally
 

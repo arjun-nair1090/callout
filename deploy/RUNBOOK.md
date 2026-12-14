@@ -167,7 +167,8 @@ Then open the Pages site and run a full test from a phone on Wi-Fi, and another 
   `docker compose logs server` (and `docker compose ps` to see whether it is restarting).
 - **Back up Postgres**:
   `docker compose exec -T postgres pg_dump -U callout callout | gzip > callout-$(date +%F).sql.gz`
-- **Monthly egress counter** (busy-line is skipped once it reaches `CALLOUT_EGRESS_CAP_GB`; months are UTC):
+- **Monthly egress counter** (months are UTC; busy-line is skipped while the count is above
+  `CALLOUT_EGRESS_CAP_GB` × the fraction of the month gone + 5% of the cap, and always at the cap):
   `docker compose exec postgres psql -U callout -c "SELECT month, round(bytes/1e9,1) AS gb FROM egress_monthly ORDER BY month DESC LIMIT 3;"`
 
 ## Local smoke test
@@ -191,10 +192,13 @@ The override turns off geoipupdate and mounts the repo's small test GeoIP databa
 ## Costs and limits
 
 Oracle Always Free includes 10 TB/month of outbound traffic. Callout's cap of 8000 GB
-(`CALLOUT_EGRESS_CAP_GB`) stays under it, and busy-line is skipped above the cap. Everything
-else (Cloudflare Pages, DuckDNS, GeoLite2, Let's Encrypt) is free.
+(`CALLOUT_EGRESS_CAP_GB`) stays under it. The cap is paced over the month (5% of it is available
+on the 1st, 55% by mid-month), so a busy day can't spend it all, and busy-line is skipped above
+the paced share. Everything else (Cloudflare Pages, DuckDNS, GeoLite2, Let's Encrypt) is free.
 
 ## Privacy
 
-No IP addresses are stored or logged. Caddy has no access log, the server does not log requests
-or client addresses, and the database holds only coarse location and a rotating hashed tester ID.
+Callout's server stores and logs no IP addresses. Caddy has no access log, the server does not log
+requests or client addresses, and the database holds only coarse location and a rotating hashed
+tester ID. (Cloudflare Pages, which serves the static site, sees visitors' IP addresses like any
+web host.)
