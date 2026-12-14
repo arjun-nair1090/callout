@@ -2,9 +2,13 @@
 	# Admin API stays on its default local-only socket.
 	admin localhost:2019
 
-	# No HTTP/3: UDP 443 is not open, so don't advertise it via Alt-Svc.
+	# HTTP/1.1 only. No HTTP/3: UDP 443 is not open, so don't advertise it
+	# via Alt-Svc. No HTTP/2: it would multiplex the busy-line test's
+	# parallel load streams over one TCP connection with one shared flow
+	# control window, which can cap the upload below the line's speed.
+	# Over HTTP/1.1 each stream is its own TCP connection.
 	servers {
-		protocols h1 h2
+		protocols h1
 	}
 
 	# Client IPs must never reach the logs. Caddy has no access log unless one
