@@ -1,0 +1,20 @@
+{
+  "surface": {
+    "bg": "#0b1322",
+    "panel": "#101b2e"
+  },
+  "fill": {
+    "clean": "#56b4e9",
+    "minor": "#f0e442",
+    "bad": "#e69f00",
+    "severe": "#d55e00",
+    "nodata": "#626f87"
+  },
+  "text": {
+    "clean": "#56b4e9",
+    "minor": "#f0e442",
+    "bad": "#e69f00",
+    "severe": "#f2763a",
+    "nodata": "#8f9cb6"
+  }
+}

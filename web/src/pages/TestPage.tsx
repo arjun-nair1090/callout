@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import RttChart from '../components/RttChart'
 import type { ConnType, PhaseName } from '../lib/api'
-import { BAND_COLORS, bandOf } from '../lib/bands'
+import { bandOf, bandVar, bandWord } from '../lib/bands'
 import type { Metric } from '../lib/bands'
 import { defaultLoadFor, formatMs, formatPct } from '../lib/format'
+import { PHASE_NAME } from '../lib/phases'
+import type { PlanStep } from '../lib/phases'
 import { runTest, type Progress, type TestOutcome } from '../lib/runTest'
 
 const CONN_OPTIONS: { value: ConnType; label: string; hint: string }[] = [
@@ -75,11 +76,54 @@ function liveStats(p: Progress) {
   return { median: med, spikes, loss, loaded }
 }
 
-// bandProps marks a live number with its band; none until there is a value.
-function bandProps(metric: Metric, v: number) {
-  if (Number.isNaN(v)) return {}
-  const b = bandOf(metric, v)
-  return { 'data-band': b, style: { '--band': BAND_COLORS[b] } as CSSProperties }
+// plan lays out the test's phases from its probe total: idle first, then
+// download and upload when the busy-line phase runs.
+function plan(total: number): PlanStep[] {
+  if (total <= IDLE_PROBES) return [{ phase: 'idle', probes: total }]
+  const loaded = (total - IDLE_PROBES) / 2
+  return [
+    { phase: 'idle', probes: IDLE_PROBES },
+    { phase: 'download', probes: loaded },
+    { phase: 'upload', probes: loaded },
+  ]
+}
+
+// LiveStat is one running readout, marked with its band in colour and words
+// once there is a value.
+function LiveStat({ label, text, metric, value, className = '' }: {
+  label: string
+  text: string
+  metric?: Metric
+  value?: number
+  className?: string
+}) {
+  const b = metric && value !== undefined && !Number.isNaN(value) ? bandOf(metric, value) : null
+  return (
+    <div className={`${b ? 'band-stat ' : ''}${className}`} data-band={b ?? undefined} style={b ? bandVar(b) : undefined}>
+      <dt>{label}</dt>
+      <dd>
+        <span className="num">{text}</span>
+        {b && metric && <span className="band-word">{bandWord(metric, b)}</span>}
+      </dd>
+    </div>
+  )
+}
+
+function PhaseSteps({ steps, current }: { steps: PlanStep[]; current: number }) {
+  return (
+    <ol className="phase-steps" aria-label="Test phases">
+      {steps.map((s, i) => (
+        <li
+          key={s.phase}
+          className={`phase-step phase-${s.phase}${i < current ? ' is-done' : ''}`}
+          aria-current={i === current ? 'step' : undefined}
+        >
+          <span className="phase-step-name">{PHASE_NAME[s.phase]}</span>
+          <span className="phase-step-time num">{Math.round((s.probes * PROBE_INTERVAL_MS) / 1000)} s</span>
+        </li>
+      ))}
+    </ol>
+  )
 }
 
 export default function TestPage() {
@@ -128,6 +172,8 @@ export default function TestPage() {
   }
 
   const stats = progress ? liveStats(progress) : null
+  const steps = progress && progress.total > 0 ? plan(progress.total) : []
+  const phase = progress?.phase ?? 'idle'
 
   return (
     <main className="page test-page">
@@ -187,9 +233,9 @@ export default function TestPage() {
       )}
 
       {running && (
-        <section className="live" aria-live="polite">
+        <section className={`live hud phase-${phase}`} aria-live="polite">
           <div className="live-head">
-            <span className={`phase phase-${progress?.phase ?? 'idle'}`}>
+            <span className={`phase phase-${phase}`}>
               <span className="live-dot" aria-hidden="true" />
               {progress ? PHASE_LABEL[progress.phase] : 'Connecting to Mumbai…'}
             </span>
@@ -197,29 +243,24 @@ export default function TestPage() {
               <progress max={progress.total} value={progress.done} aria-label="Test progress" />
             )}
           </div>
-          <RttChart points={progress?.points ?? []} total={progress?.total ?? 0} />
+          {steps.length > 0 && (
+            <PhaseSteps steps={steps} current={Math.max(0, steps.findIndex((s) => s.phase === phase))} />
+          )}
           {stats && (
-            <dl className="stats">
-              <div className="band-stat" {...bandProps('ping', stats.median)}>
-                <dt>Median ping</dt>
-                <dd>{Number.isNaN(stats.median) ? '–' : formatMs(stats.median)}</dd>
-              </div>
-              <div className="band-stat" {...bandProps('loss', stats.loss)}>
-                <dt>Loss so far</dt>
-                <dd>{formatPct(stats.loss)}</dd>
-              </div>
-              <div>
-                <dt>Spikes</dt>
-                <dd>{stats.spikes}</dd>
-              </div>
-              {!Number.isNaN(stats.loaded) && (
-                <div>
-                  <dt>Ping under load</dt>
-                  <dd>{formatMs(stats.loaded)}</dd>
-                </div>
-              )}
+            <dl className="stats live-stats">
+              <LiveStat
+                className="live-ping"
+                label="Median ping"
+                text={Number.isNaN(stats.median) ? '–' : formatMs(stats.median)}
+                metric="ping"
+                value={stats.median}
+              />
+              <LiveStat label="Loss so far" text={formatPct(stats.loss)} metric="loss" value={stats.loss} />
+              <LiveStat label="Spikes" text={String(stats.spikes)} />
+              {!Number.isNaN(stats.loaded) && <LiveStat label="Ping under load" text={formatMs(stats.loaded)} />}
             </dl>
           )}
+          <RttChart points={progress?.points ?? []} total={progress?.total ?? 0} plan={steps} />
         </section>
       )}
     </main>

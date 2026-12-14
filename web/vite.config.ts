@@ -1,24 +1,14 @@
 import react from '@vitejs/plugin-react'
 import { loadEnv } from 'vite'
-import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
+import { injectSiteUrl, resolveSiteUrl } from './config/siteUrl.ts'
 
-// Link previews need absolute URLs, so index.html's %SITE_URL% becomes the
-// site's public address (VITE_SITE_URL, from the environment or a .env file).
-const DEFAULT_SITE_URL = 'https://callout.pages.dev'
-
-function siteUrl(url: string): Plugin {
-  return {
-    name: 'callout-site-url',
-    transformIndexHtml: (html) => html.replaceAll('%SITE_URL%', url),
-  }
-}
-
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
+  // VITE_SITE_URL may come from the environment or a .env file.
   const env = { ...loadEnv(mode, process.cwd(), 'VITE_'), ...process.env }
-  const site = (env.VITE_SITE_URL || DEFAULT_SITE_URL).replace(/\/+$/, '')
+  const site = resolveSiteUrl(command, mode, env.VITE_SITE_URL)
   return {
-    plugins: [react(), siteUrl(site)],
+    plugins: [react(), { name: 'callout-site-url', transformIndexHtml: (html: string) => injectSiteUrl(html, site) }],
     test: {
       environment: 'jsdom',
       setupFiles: ['./src/test-setup.ts'],

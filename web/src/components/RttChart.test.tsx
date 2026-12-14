@@ -25,4 +25,14 @@ describe('RttChart', () => {
     const { container } = render(<RttChart points={[]} total={0} />)
     expect(container.querySelectorAll('polyline')).toHaveLength(0)
   })
+  it('labels the planned phase regions', () => {
+    const plan = [
+      { phase: 'idle' as const, probes: 600 },
+      { phase: 'download' as const, probes: 200 },
+      { phase: 'upload' as const, probes: 200 },
+    ]
+    const { container } = render(<RttChart points={[]} total={1000} plan={plan} />)
+    const labels = [...container.querySelectorAll('.rtt-region-label')].map((t) => t.textContent)
+    expect(labels).toEqual(['Idle', 'Download', 'Upload'])
+  })
 })

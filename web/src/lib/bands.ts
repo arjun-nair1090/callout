@@ -1,4 +1,6 @@
-import { formatMs, formatPct } from './format'
+import type { CSSProperties } from 'react'
+import palette from './bandPalette.json'
+import { formatBloat, formatMs, formatPct } from './format'
 
 export type Metric = 'loss' | 'ping' | 'bloat'
 
@@ -37,16 +39,22 @@ export function gradeBand(grade: string): Band {
 }
 
 // Okabe-Ito based, readable on the dark background and distinguishable with
-// common colour-vision deficiencies; the legend labels carry the meaning too.
-export const BAND_COLORS: Record<Band, string> = {
-  clean: '#56b4e9',
-  minor: '#f0e442',
-  bad: '#e69f00',
-  severe: '#d55e00',
-  nodata: '#3a4354',
+// common colour-vision deficiencies; the words carry the meaning too. The
+// palette lives in bandPalette.json so the Open Graph image script shares it.
+export const BAND_COLORS: Record<Band, string> = palette.fill
+
+// Text versions of the band colours: the same hues, lightened where a fill
+// colour is too dark for small text on the panels.
+export const BAND_TEXT: Record<Band, string> = palette.text
+
+// bandVar passes a band's colours to CSS as --band (fills) and --band-text.
+export function bandVar(b: Band): CSSProperties {
+  return { '--band': BAND_COLORS[b], '--band-text': BAND_TEXT[b] } as CSSProperties
 }
 
 export const DATA_BANDS = ['clean', 'minor', 'bad', 'severe'] as const
+
+type DataBand = (typeof DATA_BANDS)[number]
 
 export const METRIC_LABEL: Record<Metric, string> = {
   loss: 'Packet loss',
@@ -54,20 +62,28 @@ export const METRIC_LABEL: Record<Metric, string> = {
   bloat: 'Lag under load',
 }
 
-// Legend labels for clean, minor, bad and severe.
-export const METRIC_LEGEND: Record<Metric, string[]> = {
-  loss: ['Clean: under 0.5%', 'Minor: 0.5–1%', 'Bad: 1–3%', 'Severe: 3% or more'],
-  ping: ['Fast: under 30 ms', 'OK: 30–60 ms', 'Slow: 60–100 ms', 'Very slow: 100 ms or more'],
-  bloat: ['A+ / A: under 30 ms', 'B: 30–60 ms', 'C: 60–200 ms', 'D / F: 200 ms or more'],
+// Each band in words, so colour is never the only cue.
+export const BAND_WORD: Record<Metric, Record<DataBand, string>> = {
+  loss: { clean: 'Clean', minor: 'Minor', bad: 'Bad', severe: 'Severe' },
+  ping: { clean: 'Fast', minor: 'OK', bad: 'Slow', severe: 'Very slow' },
+  bloat: { clean: 'A+ / A', minor: 'B', bad: 'C', severe: 'D / F' },
 }
+
+const BAND_RANGE: Record<Metric, Record<DataBand, string>> = {
+  loss: { clean: 'under 0.5%', minor: '0.5–1%', bad: '1–3%', severe: '3% or more' },
+  ping: { clean: 'under 30 ms', minor: '30–60 ms', bad: '60–100 ms', severe: '100 ms or more' },
+  bloat: { clean: 'under 30 ms', minor: '30–60 ms', bad: '60–200 ms', severe: '200 ms or more' },
+}
+
+// Legend labels for clean, minor, bad and severe, e.g. "Fast: under 30 ms".
+export const METRIC_LEGEND = Object.fromEntries(
+  (Object.keys(BAND_WORD) as Metric[]).map((m) => [m, DATA_BANDS.map((b) => `${BAND_WORD[m][b]}: ${BAND_RANGE[m][b]}`)]),
+) as Record<Metric, string[]>
 
 export const NODATA_LABEL = 'Not enough data'
 
-// bandWord names a band in words, e.g. "Fast" for clean ping, so colour is
-// never the only cue.
 export function bandWord(metric: Metric, b: Band): string {
-  if (b === 'nodata') return NODATA_LABEL
-  return METRIC_LEGEND[metric][DATA_BANDS.indexOf(b)].split(':')[0]
+  return b === 'nodata' ? NODATA_LABEL : BAND_WORD[metric][b]
 }
 
 // metricText formats an aggregate's value for a metric, e.g. "1.2% loss".
@@ -75,5 +91,5 @@ export function metricText(metric: Metric, a: Agg): string {
   if (band(metric, a) === 'nodata') return NODATA_LABEL.toLowerCase()
   if (metric === 'loss') return `${formatPct(a.lossPct)} loss`
   if (metric === 'ping') return `${formatMs(a.medianMs)} ping`
-  return `+${formatMs(a.bloatMs)} under load`
+  return `${formatBloat(a.bloatMs)} under load`
 }

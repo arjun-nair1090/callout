@@ -1,4 +1,5 @@
 import type { ExpressionSpecification, LngLatBoundsLike, StyleSpecification } from 'maplibre-gl'
+import palette from '../lib/bandPalette.json'
 import { BAND_COLORS } from '../lib/bands'
 import type { Band } from '../lib/bands'
 
@@ -9,7 +10,7 @@ export const INDIA: LngLatBoundsLike = [
 ]
 
 // State borders in the page background colour, so states read as tiles.
-const BORDER = '#0b1322'
+const BORDER = palette.surface.bg
 
 const ATTRIBUTION =
   '<a href="https://github.com/datameet/maps/tree/b3fbbde595310b397a55d718e0958ce249a4fa1f/States">DataMeet India community</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)'

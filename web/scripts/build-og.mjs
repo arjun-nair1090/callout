@@ -14,8 +14,11 @@ const require = createRequire(import.meta.url)
 const W = 1200
 const H = 630
 
+// Band and surface colours come from the same file as the site's.
+const palette = JSON.parse(await readFile(new URL('../src/lib/bandPalette.json', import.meta.url), 'utf8'))
+
 const C = {
-  bg: '#0b1322',
+  bg: palette.surface.bg,
   grid: 'rgba(132, 160, 210, 0.07)',
   panel: '#172540',
   line: '#3f5682',
@@ -25,12 +28,12 @@ const C = {
   ink: '#0b1322',
 }
 
-// Band colours from src/lib/bands.ts: clean, minor, bad, severe.
+// One grade from each band: clean, minor, bad, severe.
 const BANDS = [
-  ['A+', '#56b4e9'],
-  ['B', '#f0e442'],
-  ['C', '#e69f00'],
-  ['F', '#d55e00'],
+  ['A+', palette.fill.clean],
+  ['B', palette.fill.minor],
+  ['C', palette.fill.bad],
+  ['F', palette.fill.severe],
 ]
 
 async function font(weight) {

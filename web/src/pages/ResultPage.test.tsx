@@ -264,4 +264,21 @@ describe('ResultPage', () => {
     const bars = screen.getAllByRole('listitem')
     expect(bars.map((li) => li.getAttribute('data-band'))).toEqual(['clean', 'bad', 'bad'])
   })
+  it('rounds the lag under load down so it never contradicts the grade', async () => {
+    renderResult({ load: { ...base.load!, bloatMs: 4.68, grade: 'A+' } })
+    expect(await screen.findByLabelText('Grade A+')).toBeInTheDocument()
+    expect(screen.getByText('+4 ms under load')).toBeInTheDocument()
+  })
+
+  it('shows +29 ms, not +30, for an A at 29.6 ms', async () => {
+    renderResult({ load: { ...base.load!, bloatMs: 29.6, grade: 'A' } })
+    expect(await screen.findByText('+29 ms under load')).toBeInTheDocument()
+  })
+
+  it('without a busy-line result, leads with the worse of loss and ping', async () => {
+    renderResult({ load: null, loadSkip: 'off' })
+    const plate = await screen.findByLabelText('Packet loss: Severe')
+    expect(plate).toHaveAttribute('data-band', 'severe')
+    expect(screen.queryByLabelText(/^Grade/)).not.toBeInTheDocument()
+  })
 })

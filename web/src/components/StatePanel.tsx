@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { getHeatmap } from '../lib/api'
 import type { ConnType, HeatmapRow, MapCell, MapWindow } from '../lib/api'
-import { METRIC_LABEL } from '../lib/bands'
+import { METRIC_LABEL, bandOf, bandVar, bandWord } from '../lib/bands'
 import type { Metric } from '../lib/bands'
-import { formatMs, formatPct } from '../lib/format'
+import { formatBloat, formatMs, formatPct } from '../lib/format'
 import HourHeatmap from './HourHeatmap'
 
 type Props = {
@@ -18,8 +18,19 @@ type Props = {
 
 type Heat = { key: string; rows: HeatmapRow[] } | { key: string; error: true }
 
-function Value({ ok, text }: { ok: boolean; text: string }) {
-  if (ok) return <td>{text}</td>
+// Value is one table cell. Banded cells carry their band as colour, a swatch
+// and a tooltip word; thin ones show a dash.
+function Value({ ok, text, metric, value = 0 }: { ok: boolean; text: string; metric?: Metric; value?: number }) {
+  if (ok && !metric) return <td>{text}</td>
+  if (ok && metric) {
+    const b = bandOf(metric, value)
+    return (
+      <td className="banded" data-band={b} style={bandVar(b)} title={bandWord(metric, b)}>
+        <span className="cell-swatch" aria-hidden="true" />
+        {text}
+      </td>
+    )
+  }
   return (
     <td className="is-thin">
       <span aria-hidden="true">–</span>
@@ -56,7 +67,7 @@ export default function StatePanel({ state, cells, metric, window, conn, pending
   const current = heat?.key === key ? heat : null
 
   return (
-    <section className="state-panel" aria-labelledby="state-panel-title">
+    <section className="state-panel hud" aria-labelledby="state-panel-title">
       <div className="state-panel-head">
         <h2 id="state-panel-title" ref={heading} tabIndex={-1}>
           {state}
@@ -91,10 +102,10 @@ export default function StatePanel({ state, cells, metric, window, conn, pending
                     <tr key={c.isp}>
                       <th scope="row">{c.isp}</th>
                       <td>{c.tests}</td>
-                      <Value ok={c.enough} text={formatPct(c.lossPct)} />
-                      <Value ok={c.enough} text={formatMs(c.medianMs)} />
+                      <Value ok={c.enough} text={formatPct(c.lossPct)} metric="loss" value={c.lossPct} />
+                      <Value ok={c.enough} text={formatMs(c.medianMs)} metric="ping" value={c.medianMs} />
                       <Value ok={c.enough} text={formatMs(c.jitterMs)} />
-                      <Value ok={c.bloatEnough} text={`+${formatMs(c.bloatMs)}`} />
+                      <Value ok={c.bloatEnough} text={formatBloat(c.bloatMs)} metric="bloat" value={c.bloatMs} />
                     </tr>
                   ))}
                 </tbody>

@@ -1,12 +1,11 @@
 import { Fragment, useEffect, useState } from 'react'
-import type { CSSProperties } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import GradeBadge from '../components/GradeBadge'
 import { ApiError, getTest } from '../lib/api'
 import type { ConnType, LoadResult, LoadSkip, TestResult } from '../lib/api'
-import { BAND_COLORS, bandOf, bandWord } from '../lib/bands'
+import { DATA_BANDS, METRIC_LABEL, bandOf, bandVar, bandWord, gradeBand } from '../lib/bands'
 import type { Band, Metric } from '../lib/bands'
-import { formatMs, formatPct } from '../lib/format'
+import { formatBloat, formatMs, formatPct } from '../lib/format'
 
 const CONN_LABEL: Record<ConnType, string> = { wifi: 'Wi-Fi', cable: 'Cable', mobile: 'Mobile data' }
 
@@ -31,15 +30,11 @@ const SKIP_TEXT: Record<Exclude<LoadSkip, '' | 'off'>, string> = {
   disabled: 'Not available right now.',
 }
 
-function bandStyle(b: Band): CSSProperties {
-  return { '--band': BAND_COLORS[b] } as CSSProperties
-}
-
 // BandStat is one headline number, marked with its band in colour and words.
 function BandStat({ label, text, metric, value }: { label: string; text: string; metric: Metric; value: number }) {
   const b = bandOf(metric, value)
   return (
-    <div className="band-stat" data-band={b} style={bandStyle(b)}>
+    <div className="band-stat" data-band={b} style={bandVar(b)}>
       <dt>{label}</dt>
       <dd>
         <span className="num">{text}</span>
@@ -61,7 +56,7 @@ function Bars({ idle, load }: { idle: number; load: LoadResult }) {
   return (
     <ul className="load-bars">
       {rows.map((r) => (
-        <li key={r.key} data-band={r.band} style={bandStyle(r.band)}>
+        <li key={r.key} data-band={r.band} style={bandVar(r.band)}>
           <span className="load-bar-label">{r.label}</span>
           <span className="load-bar-track">
             <span className="load-bar-fill" style={{ width: `${(r.ms / max) * 100}%` }} />
@@ -73,29 +68,55 @@ function Bars({ idle, load }: { idle: number; load: LoadResult }) {
   )
 }
 
+// heroBand is what the result leads with: the lag-under-load grade, or
+// without one, the worse of loss and ping.
+function heroBand(t: TestResult): { band: Band; metric: Metric | null } {
+  if (t.load) return { band: gradeBand(t.load.grade), metric: null }
+  const loss = bandOf('loss', t.lossPct)
+  const ping = bandOf('ping', t.medianMs)
+  return DATA_BANDS.indexOf(loss) >= DATA_BANDS.indexOf(ping)
+    ? { band: loss, metric: 'loss' }
+    : { band: ping, metric: 'ping' }
+}
+
+function HeroPlate({ t }: { t: TestResult }) {
+  if (t.load) {
+    return (
+      <div className="hero-plate">
+        <GradeBadge grade={t.load.grade} />
+        <span className="plate-caption num">{formatBloat(t.load.bloatMs)} under load</span>
+      </div>
+    )
+  }
+  const { band: b, metric } = heroBand(t)
+  const m = metric ?? 'loss'
+  return (
+    <div className="hero-plate">
+      <span className="plate plate-word" role="img" data-band={b} style={bandVar(b)} aria-label={`${METRIC_LABEL[m]}: ${bandWord(m, b)}`}>
+        {bandWord(m, b)}
+      </span>
+      <span className="plate-caption">{METRIC_LABEL[m]}</span>
+    </div>
+  )
+}
+
 function LagUnderLoad({ t }: { t: TestResult }) {
   const { load } = t
   return (
-    <section className="result-section load-section">
+    <section className="result-section hud load-section">
       <h2>Lag under load</h2>
       {load ? (
-        <div className="load-body">
-          <div className="grade">
-            <GradeBadge grade={load.grade} />
-            <span className="grade-caption num">+{formatMs(load.bloatMs)} under load</span>
-          </div>
-          <div className="load-detail">
-            <Bars idle={t.medianMs} load={load} />
-            {(load.downLossPct > 0 || load.upLossPct > 0) && (
-              <p className="load-loss">
-                Loss under load: {formatPct(load.downLossPct)} downloading, {formatPct(load.upLossPct)} uploading
-              </p>
-            )}
-            <p className="secondary">
-              ~{Math.round(load.downMbps)} Mbps down · ~{Math.round(load.upMbps)} Mbps up
+        <>
+          <Bars idle={t.medianMs} load={load} />
+          {(load.downLossPct > 0 || load.upLossPct > 0) && (
+            <p className="load-loss">
+              Loss under load: {formatPct(load.downLossPct)} downloading, {formatPct(load.upLossPct)} uploading
             </p>
-          </div>
-        </div>
+          )}
+          <p className="secondary">
+            ~{Math.round(load.downMbps)} Mbps down · ~{Math.round(load.upMbps)} Mbps up
+          </p>
+        </>
       ) : t.loadSkip === 'off' ? (
         <p>
           Busy-line test was off. <Link to={`/?conn=${t.connType}&load=1`}>Run again with it</Link>
@@ -179,58 +200,66 @@ function ResultView({ id }: { id: string }) {
   }
 
   const t = state.t
+  const hero = heroBand(t).band
   return (
-    <main className="page result-page">
-      <h1>
-        {/* Each part wraps as a whole, so "Wi-Fi" never splits at its hyphen. */}
-        {[t.isp, t.state, CONN_LABEL[t.connType], formatWhen(t.createdAt)].filter(Boolean).map((part, i) => (
-          <Fragment key={i}>
-            {i > 0 && ' · '}
-            <span className="nowrap">{part}</span>
-          </Fragment>
-        ))}
-      </h1>
+    <main className="page page-wide result-page">
+      <div className="result-grid">
+        <div className="result-main">
+          <section className="hero hud" data-band={hero} style={bandVar(hero)}>
+            <HeroPlate t={t} />
+            <div className="hero-body">
+              <p className="verdict">{t.verdict.text}</p>
+              <h1>
+                {/* Each part wraps as a whole, so "Wi-Fi" never splits at its hyphen. */}
+                {[t.isp, t.state, CONN_LABEL[t.connType], formatWhen(t.createdAt)].filter(Boolean).map((part, i) => (
+                  <Fragment key={i}>
+                    {i > 0 && ' · '}
+                    <span className="nowrap">{part}</span>
+                  </Fragment>
+                ))}
+              </h1>
+              <div className="result-actions">
+                <button type="button" className="start" onClick={copyLink}>
+                  {copy === 'copied' ? 'Copied' : 'Copy link to send your ISP'}
+                </button>
+                {copy === 'failed' && <span role="status">Couldn't copy. Copy the link from your address bar.</span>}
+                <Link to="/">Run another test</Link>
+              </div>
+            </div>
+          </section>
 
-      <dl className="stats big-stats">
-        <BandStat label="Loss" text={formatPct(t.lossPct)} metric="loss" value={t.lossPct} />
-        <BandStat label="Median ping" text={formatMs(t.medianMs)} metric="ping" value={t.medianMs} />
-        <div>
-          <dt>Jitter</dt>
-          <dd>
-            <span className="num">{formatMs(t.jitterMs)}</span>
-          </dd>
+          <dl className="stats big-stats hud">
+            <BandStat label="Loss" text={formatPct(t.lossPct)} metric="loss" value={t.lossPct} />
+            <BandStat label="Median ping" text={formatMs(t.medianMs)} metric="ping" value={t.medianMs} />
+            <div className="minor-stat">
+              <dt>Jitter</dt>
+              <dd>
+                <span className="num">{formatMs(t.jitterMs)}</span>
+              </dd>
+            </div>
+            <div className="minor-stat">
+              <dt>Spikes</dt>
+              <dd>
+                <span className="num">{t.spikes}</span>
+              </dd>
+            </div>
+          </dl>
+
+          <p className="peer-line">
+            {t.peer.enough
+              ? `Others on ${t.isp} in ${t.state}, last 24 h: loss ${formatPct(t.peer.lossPct)}, ping ${formatMs(t.peer.medianMs)} (${t.peer.tests} tests)`
+              : `Not enough tests on ${t.isp} in ${t.state} yet to compare.`}
+          </p>
+
+          {!t.onMap && (
+            <p className="notice">
+              We couldn't place this test on the map (no Indian state found for your connection), but your numbers
+              above are real.
+            </p>
+          )}
         </div>
-        <div>
-          <dt>Spikes</dt>
-          <dd>
-            <span className="num">{t.spikes}</span>
-          </dd>
-        </div>
-      </dl>
 
-      <LagUnderLoad t={t} />
-
-      <p className="peer-line">
-        {t.peer.enough
-          ? `Others on ${t.isp} in ${t.state}, last 24 h: loss ${formatPct(t.peer.lossPct)}, ping ${formatMs(t.peer.medianMs)} (${t.peer.tests} tests)`
-          : `Not enough tests on ${t.isp} in ${t.state} yet to compare.`}
-      </p>
-
-      {!t.onMap && (
-        <p className="notice">
-          We couldn't place this test on the map (no Indian state found for your connection), but your numbers above are
-          real.
-        </p>
-      )}
-
-      <p className="verdict">{t.verdict.text}</p>
-
-      <div className="result-actions">
-        <button type="button" className="start" onClick={copyLink}>
-          {copy === 'copied' ? 'Copied' : 'Copy link to send your ISP'}
-        </button>
-        {copy === 'failed' && <span role="status">Couldn't copy. Copy the link from your address bar.</span>}
-        <Link to="/">Run another test</Link>
+        <LagUnderLoad t={t} />
       </div>
     </main>
   )

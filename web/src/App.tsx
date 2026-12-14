@@ -53,6 +53,11 @@ export default function App() {
           State boundaries: <a href="https://github.com/datameet/maps/tree/b3fbbde595310b397a55d718e0958ce249a4fa1f/States">DataMeet India community</a>, licensed{' '}
           <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> (simplified for the web).
         </p>
+        <p>
+          Fonts: Chakra Petch and JetBrains Mono, under the SIL Open Font License 1.1 (
+          <a href="/licenses/chakra-petch-OFL.txt">Chakra Petch licence</a>,{' '}
+          <a href="/licenses/jetbrains-mono-OFL.txt">JetBrains Mono licence</a>).
+        </p>
       </footer>
     </>
   )

@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -192,5 +192,42 @@ describe('TestPage', () => {
     await user.click(startButton())
     expect(mocks.runTest).toHaveBeenCalledWith('cable', false, expect.any(Function), expect.anything())
     expect(await screen.findByRole('alert')).toHaveTextContent('Callout is busy right now. Try again in a minute.')
+  })
+  it('shows the phase timeline with the current phase marked, and live band words', async () => {
+    const user = userEvent.setup()
+    let report!: (p: Progress) => void
+    mocks.runTest.mockImplementation((_c, _l, onProgress: (p: Progress) => void) => {
+      report = onProgress
+      return new Promise<TestOutcome>(() => {})
+    })
+    renderAt('/?conn=wifi')
+    await user.click(startButton())
+    const idle = Array.from({ length: 600 }, () => ({ rtt: 20, phase: 'idle' as const }))
+    act(() => report({ phase: 'download', done: 650, total: 1000, points: idle }))
+    const steps = within(screen.getByRole('list', { name: 'Test phases' })).getAllByRole('listitem')
+    expect(steps.map((s) => s.textContent)).toEqual([
+      expect.stringContaining('Idle'),
+      expect.stringContaining('Download'),
+      expect.stringContaining('Upload'),
+    ])
+    expect(steps[1]).toHaveAttribute('aria-current', 'step')
+    expect(steps[0]).not.toHaveAttribute('aria-current')
+    expect(screen.getByText('Median ping').closest('div')).toHaveTextContent('Fast')
+    expect(screen.getByText('Loss so far').closest('div')).toHaveTextContent('Clean')
+  })
+
+  it('shows only the idle phase when busy-line is off', async () => {
+    const user = userEvent.setup()
+    let report!: (p: Progress) => void
+    mocks.runTest.mockImplementation((_c, _l, onProgress: (p: Progress) => void) => {
+      report = onProgress
+      return new Promise<TestOutcome>(() => {})
+    })
+    renderAt('/?conn=mobile')
+    await user.click(startButton())
+    act(() => report({ phase: 'idle', done: 10, total: 600, points: [{ rtt: 20, phase: 'idle' }] }))
+    const steps = within(screen.getByRole('list', { name: 'Test phases' })).getAllByRole('listitem')
+    expect(steps).toHaveLength(1)
+    expect(steps[0]).toHaveAttribute('aria-current', 'step')
   })
 })
