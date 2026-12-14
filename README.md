@@ -1,9 +1,36 @@
 # Callout
 
-**A 30-second browser test of your connection to Mumbai, where Indian game servers are. You get a plain-language result you can send to your ISP, and your test feeds a live, anonymised map of packet loss, ping and lag under load across India, by state and ISP.**
+**Test your connection to Mumbai, where Indian game servers are, in 30 seconds in the browser.**
 
-- **Live site:** `https://<your-pages-url>` (TODO: replace with the Cloudflare Pages URL after deploy)
-- **Live map:** `https://<your-pages-url>/map` (TODO: replace after deploy)
+Callout measures packet loss, ping, jitter and lag under load over UDP, then compares you with other testers
+on the same ISP in the same state to help tell whether the lag comes from your Wi-Fi or home line or from
+your ISP. Every test feeds an anonymised live map of India.
+
+<!--
+  TODO(deploy): replace <your-pages-url> with the Cloudflare Pages URL, then uncomment these two links.
+
+- **Live site:** https://<your-pages-url>
+- **Live map:** https://<your-pages-url>/map
+-->
+
+| Live test with the busy-line phase | Shareable result (demo data) |
+| --- | --- |
+| ![The test page during the download phase: ping is flat while idle and rises while the line is loaded](docs/screenshots/live-test-busy-line.png) | ![A result page with grade A+, loss, median ping, jitter, spikes and the lag-under-load bars, labelled demo data](docs/screenshots/result-page.png) |
+
+| Map: lag under load, with a state's ISP table and hour-of-day heatmap (demo data) | Map: ping by state (demo data) |
+| --- | --- |
+| ![The map in lag-under-load mode with the Maharashtra panel open, labelled demo data](docs/screenshots/map-lag-under-load-state-panel.png) | ![The map in ping mode, labelled demo data; states without enough data are grey](docs/screenshots/map-ping.png) |
+
+These screenshots are from a local run. **The ISP and map figures are fake data seeded for the demo, not
+real measurements**, and the images labelled "DEMO DATA" carry that notice themselves. The server and browser
+were on the same machine, so the ping is about 0 ms; the result page's Mbps line, meaningless on one machine,
+is hidden.
+
+<!--
+  TODO(deploy): record docs/demo.gif (a full test on the live site), then uncomment this line.
+
+![A full Callout test on the live site](docs/demo.gif)
+-->
 
 ## What you get
 
@@ -18,19 +45,6 @@
   state that shows evening congestion.
 
 No install, no account, and it works on phones.
-
-> **TODO:** demo GIF (`docs/demo.gif`, a full test on the live site) goes here.
-
-| Live test with the busy-line phase | Shareable result |
-| --- | --- |
-| ![The test page during the download phase: idle ping is flat, ping rises while the line is loaded](docs/screenshots/live-test-busy-line.png) | ![A result page with grade A, loss, median ping, jitter, spikes and the lag-under-load bars](docs/screenshots/result-page.png) |
-
-| Map: lag under load, with a state's ISP table and hour-of-day heatmap | Map: ping by state |
-| --- | --- |
-| ![The map in lag-under-load mode with the Maharashtra panel open](docs/screenshots/map-lag-under-load-state-panel.png) | ![The map in ping mode; states without enough data are grey](docs/screenshots/map-ping.png) |
-
-The screenshots come from a local run with seeded fake data. The server and browser were on the same
-machine, so the ping is about 1 ms and the Mbps figure is meaningless.
 
 ## Why
 
@@ -196,9 +210,9 @@ the same state in the last 24 hours, and the comparison is used only when there 
    The ISP's AS organisation name is mapped to a familiar brand (Jio, Airtel, BSNL, Vi, ACT and others).
 2. **A tester ID**: the first 128 bits of HMAC-SHA256 of the IP under a 32-byte random secret. The secret
    exists only in the server's memory and is replaced at IST midnight (and whenever the server restarts).
-   Once it is gone, a stored ID can't be turned back into an IP or linked to the same person on another day. An **IPv6 address is hashed by its
-   /64 prefix**, because Indian mobile carriers give each device many addresses and one phone shouldn't
-   count as many testers.
+   Once it is gone, a stored ID can't be turned back into an IP or linked to the same person on another
+   day. An **IPv6 address is hashed by its /64 prefix**, because Indian mobile carriers give each device
+   many addresses and one phone shouldn't count as many testers.
 
 The tester ID is used for the map's distinct-tester threshold and for the rate limit of **10 tests per hour**
 (a test the server fails to start isn't counted).
@@ -253,10 +267,10 @@ A public map that calls out ISPs has to be fair to them, and to the people using
 
 ## Limitations: what this can't tell you
 
-- **One vantage point.** Every test measures the path to one VM in Mumbai. Indian game servers are in
-  Mumbai, but a particular game's servers are usually in a different data centre, with different peering.
-  Callout doesn't measure any game's servers, and a clean Callout result doesn't guarantee a clean path to
-  them.
+- **One vantage point.** Every test measures the path to one VM in Mumbai. Mumbai stands in for where
+  Indian game servers are, but a particular game's servers may be reached by a different route or through
+  different peering. Callout doesn't measure any game's servers, so a clean result is strong evidence about
+  your line and ISP, not a guarantee for one specific game.
 - **Browser overhead.** The probes go through the browser's WebRTC stack (SCTP over DTLS) and the page's
   JavaScript. That adds a little latency and jitter that a native game client wouldn't have, and a tab in
   the background may be slowed down by the browser.
