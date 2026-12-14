@@ -3,12 +3,14 @@ module github.com/arjun-nair1090/callout/server
 go 1.27.4
 
 require (
+	github.com/oschwald/geoip2-golang/v2 v2.5.0
 	github.com/pion/ice/v4 v4.4.10
 	github.com/pion/webrtc/v4 v4.2.30
 )
 
 require (
 	github.com/google/uuid v1.6.0 // indirect
+	github.com/oschwald/maxminddb-golang/v2 v2.8.0 // indirect
 	github.com/pion/datachannel v1.6.4 // indirect
 	github.com/pion/dtls/v3 v3.1.16 // indirect
 	github.com/pion/interceptor v0.1.53 // indirect
@@ -26,6 +28,6 @@ require (
 	github.com/wlynxg/anet v0.0.5 // indirect
 	golang.org/x/crypto v0.48.0 // indirect
 	golang.org/x/net v0.50.0 // indirect
-	golang.org/x/sys v0.41.0 // indirect
+	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/time v0.14.0 // indirect
 )
