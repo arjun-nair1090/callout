@@ -1,5 +1,6 @@
 import { Suspense, lazy } from 'react'
-import { Link, NavLink, Route, Routes } from 'react-router-dom'
+import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom'
+import ErrorBoundary from './components/ErrorBoundary'
 import ResultPage from './pages/ResultPage'
 import TestPage from './pages/TestPage'
 
@@ -18,6 +19,8 @@ function NotFound() {
 }
 
 export default function App() {
+  // Keyed by path, so moving to another page clears a caught error.
+  const { pathname } = useLocation()
   return (
     <>
       <header className="site-header">
@@ -35,19 +38,21 @@ export default function App() {
           <NavLink to="/map">Map</NavLink>
         </nav>
       </header>
-      <Routes>
-        <Route path="/" element={<TestPage />} />
-        <Route path="/r/:id" element={<ResultPage />} />
-        <Route
-          path="/map"
-          element={
-            <Suspense fallback={<main className="page" aria-busy="true" />}>
-              <MapPage />
-            </Suspense>
-          }
-        />
-        <Route path="*" element={<NotFound />} />
-      </Routes>
+      <ErrorBoundary key={pathname}>
+        <Routes>
+          <Route path="/" element={<TestPage />} />
+          <Route path="/r/:id" element={<ResultPage />} />
+          <Route
+            path="/map"
+            element={
+              <Suspense fallback={<main className="page" aria-busy="true" />}>
+                <MapPage />
+              </Suspense>
+            }
+          />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </ErrorBoundary>
       <footer className="site-footer">
         <p>
           State boundaries: <a href="https://github.com/datameet/maps/tree/b3fbbde595310b397a55d718e0958ce249a4fa1f/States">DataMeet India community</a>, licensed{' '}
