@@ -25,6 +25,8 @@ type fakeSender struct {
 	plan    echoPlan
 	failOn  int // fail the Nth Send call (1-based); 0 = never
 	calls   int
+	// failedType is the type byte of the message whose Send failed.
+	failedType byte
 }
 
 func (f *fakeSender) Send(b []byte) error {
@@ -32,6 +34,9 @@ func (f *fakeSender) Send(b []byte) error {
 	f.mu.Lock()
 	f.calls++
 	if f.failOn > 0 && f.calls == f.failOn {
+		if len(c) > 0 {
+			f.failedType = c[0]
+		}
 		f.mu.Unlock()
 		return errSendFailed
 	}
@@ -216,6 +221,9 @@ func TestPhasesAndWarmup(t *testing.T) {
 		t.Fatalf("Sent idle/download/upload = %d/%d/%d, want 100/40/40",
 			res.Idle.Sent, res.Download.Sent, res.Upload.Sent)
 	}
+	if res.Download.Received != 40 {
+		t.Fatalf("Download.Received = %d, want 40", res.Download.Received)
+	}
 	got := phaseMsgs(t, h.sender.messages())
 	want := []string{"idle", "download", "upload"}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
@@ -224,6 +232,48 @@ func TestPhasesAndWarmup(t *testing.T) {
 	if res.Download.MedianMs < res.Idle.MedianMs+25 {
 		t.Fatalf("Download median %.2f ms, idle median %.2f ms; want download >= idle+25",
 			res.Download.MedianMs, res.Idle.MedianMs)
+	}
+}
+
+// Download warm-up probes are seqs 100..109 in the default fast config
+// (idle 100 probes, then download 50 with 10 warm-up).
+func isDownloadWarmup(seq uint32) bool { return seq >= 100 && seq < 110 }
+
+func TestDroppedWarmupIsNotLoss(t *testing.T) {
+	plan := func(seq uint32, _ string, p []byte) ([][]byte, time.Duration) {
+		if isDownloadWarmup(seq) {
+			return nil, 0
+		}
+		return [][]byte{p}, 0
+	}
+	res := newHarness(fastConfig(), plan, nil).run(t)
+	if res.Download == nil {
+		t.Fatal("Download nil")
+	}
+	if res.Download.LossPct != 0 || res.Download.Sent != 40 || res.Download.Received != 40 {
+		t.Fatalf("Download = %+v, want 40/40 received, 0%% loss", *res.Download)
+	}
+}
+
+func TestSlowWarmupDoesNotAffectRTT(t *testing.T) {
+	// 40 ms is within Timeout, so these echoes would be counted (10 of 50
+	// probes, pushing P95 to ~40 ms) if warm-up were not excluded.
+	plan := func(seq uint32, _ string, p []byte) ([][]byte, time.Duration) {
+		if isDownloadWarmup(seq) {
+			return [][]byte{p}, 40 * time.Millisecond
+		}
+		return [][]byte{p}, 0
+	}
+	res := newHarness(fastConfig(), plan, nil).run(t)
+	if res.Download == nil {
+		t.Fatal("Download nil")
+	}
+	d := *res.Download
+	if d.LossPct != 0 || d.Received != 40 {
+		t.Fatalf("Download = %+v, want 40 received, 0%% loss", d)
+	}
+	if d.MedianMs >= 25 || d.P95Ms >= 25 {
+		t.Fatalf("Download median %.2f ms, P95 %.2f ms; warm-up delay leaked into the summary", d.MedianMs, d.P95Ms)
 	}
 }
 
@@ -277,17 +327,17 @@ func TestBeforePhaseSkips(t *testing.T) {
 	}
 }
 
-func TestProgressMessages(t *testing.T) {
-	h := newHarness(fastConfig(idleOnly), nil, nil)
-	h.run(t)
-	type progress struct {
-		Phase string    `json:"phase"`
-		Done  int       `json:"done"`
-		Total int       `json:"total"`
-		RTTs  []float64 `json:"rtts"`
-	}
+type progress struct {
+	Phase string    `json:"phase"`
+	Done  int       `json:"done"`
+	Total int       `json:"total"`
+	RTTs  []float64 `json:"rtts"`
+}
+
+func progressMsgs(t *testing.T, msgs [][]byte) []progress {
+	t.Helper()
 	var ps []progress
-	for _, m := range h.sender.messages() {
+	for _, m := range msgs {
 		if m[0] != MsgProgress {
 			continue
 		}
@@ -295,20 +345,70 @@ func TestProgressMessages(t *testing.T) {
 		if err := json.Unmarshal(m[1:], &p); err != nil {
 			t.Fatalf("bad progress %q: %v", m[1:], err)
 		}
+		if p.RTTs == nil {
+			t.Fatalf("progress %s: rtts must be an array, not null/missing", m[1:])
+		}
 		ps = append(ps, p)
 	}
-	if len(ps) != 10 {
-		t.Fatalf("got %d progress messages, want 10", len(ps))
+	return ps
+}
+
+func TestProgressMessages(t *testing.T) {
+	h := newHarness(fastConfig(idleOnly), nil, nil)
+	h.run(t)
+	ps := progressMsgs(t, h.sender.messages())
+	// One every 10 probes, plus the final flush after the Timeout wait.
+	if len(ps) != 11 {
+		t.Fatalf("got %d progress messages, want 11", len(ps))
 	}
 	for i, p := range ps {
-		if p.Done != (i+1)*10 || p.Total != 100 || p.Phase != "idle" {
-			t.Fatalf("progress %d = %+v", i, p)
+		wantDone := min((i+1)*10, 100)
+		if p.Done != wantDone || p.Total != 100 || p.Phase != "idle" {
+			t.Fatalf("progress %d = %+v, want done %d, total 100, phase idle", i, p, wantDone)
 		}
 		for _, r := range p.RTTs {
 			if r < 0 || r*10 != float64(int64(r*10)) {
 				t.Fatalf("progress %d rtt %v not a non-negative 1-decimal value", i, r)
 			}
 		}
+	}
+}
+
+func TestFinalProgressFlush(t *testing.T) {
+	// Echoes take 20 ms, so the tail of the run is matched during the final
+	// Timeout wait and must still reach the client.
+	plan := func(_ uint32, _ string, p []byte) ([][]byte, time.Duration) {
+		return [][]byte{p}, 20 * time.Millisecond
+	}
+	h := newHarness(fastConfig(idleOnly), plan, nil)
+	res := h.run(t)
+	msgs := h.sender.messages()
+	if last := msgs[len(msgs)-1]; last[0] != MsgProgress {
+		t.Fatalf("last message type %#x, want progress", last[0])
+	}
+	ps := progressMsgs(t, msgs)
+	final := ps[len(ps)-1]
+	if final.Done != 100 || final.Total != 100 || final.Phase != "idle" {
+		t.Fatalf("final progress = %+v", final)
+	}
+	if len(final.RTTs) == 0 {
+		t.Fatal("final progress has no rtts; tail of the run was not flushed")
+	}
+	reported := 0
+	for _, p := range ps {
+		reported += len(p.RTTs)
+	}
+	if reported != res.Idle.Received {
+		t.Fatalf("progress reported %d rtts, Received = %d; want every matched echo reported once",
+			reported, res.Idle.Received)
+	}
+}
+
+func TestNoFinalProgressWhenNothingSent(t *testing.T) {
+	h := newHarness(fastConfig(), nil, func(string) bool { return false })
+	h.run(t)
+	if n := len(h.sender.messages()); n != 0 {
+		t.Fatalf("sent %d messages, want 0", n)
 	}
 }
 
@@ -375,14 +475,75 @@ func TestCancel(t *testing.T) {
 }
 
 func TestSendErrorEndsRun(t *testing.T) {
-	h := newHarness(fastConfig(), nil, nil)
-	h.sender.failOn = 20
-	_, err := h.sess.Run(context.Background())
-	if !errors.Is(err, errSendFailed) {
-		t.Fatalf("err = %v, want send error", err)
+	// Idle-only send order: 1 phase message, then per 10 probes the probes
+	// followed by a progress message (sends 2-11 probes, 12 progress, ...),
+	// and finally the flush progress as send 1+100+10+1 = 112.
+	cases := []struct {
+		name     string
+		failOn   int
+		wantType byte
+	}{
+		{"phase message", 1, MsgPhase},
+		{"probe", 20, MsgProbe},
+		{"first progress", 12, MsgProgress},
+		{"final progress flush", 112, MsgProgress},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(fastConfig(idleOnly), nil, nil)
+			h.sender.failOn = tc.failOn
+			_, err := h.sess.Run(context.Background())
+			if !errors.Is(err, errSendFailed) {
+				t.Fatalf("err = %v, want send error", err)
+			}
+			if got := h.sender.failedType; got != tc.wantType {
+				t.Fatalf("failed send was type %#x, want %#x", got, tc.wantType)
+			}
+			if n := h.ended.Load(); n != 1 {
+				t.Fatalf("Ended called %d times, want 1", n)
+			}
+			if n := len(h.sender.messages()); n != tc.failOn-1 {
+				t.Fatalf("%d messages sent after the failure point, want none (got %d total)", n-(tc.failOn-1), n)
+			}
+		})
+	}
+}
+
+func TestCancelDuringFinalWait(t *testing.T) {
+	cfg := fastConfig(Phase{"idle", 10, 0})
+	cfg.Timeout = 5 * time.Second
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	plan := func(seq uint32, _ string, p []byte) ([][]byte, time.Duration) {
+		if seq == 9 { // last probe: Run is about to enter the final wait
+			time.AfterFunc(30*time.Millisecond, cancel)
+		}
+		return [][]byte{p}, 0
+	}
+	h := newHarness(cfg, plan, nil)
+	start := time.Now()
+	_, err := h.sess.Run(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if el := time.Since(start); el > 2*time.Second {
+		t.Fatalf("Run took %v; the final wait ignored cancellation", el)
 	}
 	if n := h.ended.Load(); n != 1 {
 		t.Fatalf("Ended called %d times, want 1", n)
+	}
+	probes := 0
+	for _, m := range h.sender.messages() {
+		if m[0] == MsgProbe {
+			probes++
+		}
+	}
+	if probes != 10 {
+		t.Fatalf("sent %d probes, want all 10 before the wait", probes)
+	}
+	// No final flush on cancellation: only the regular progress at done=10.
+	if ps := progressMsgs(t, h.sender.messages()); len(ps) != 1 {
+		t.Fatalf("got %d progress messages, want 1 (no flush after cancel)", len(ps))
 	}
 }
 

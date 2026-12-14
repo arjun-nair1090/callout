@@ -151,8 +151,9 @@ func (s *Session) HandleEcho(msg []byte) {
 	s.recent = append(s.recent, math.Round(p.rttMs*10)/10)
 }
 
-// Run sends every phase's probes, waits Timeout after the last one, and
-// returns the per-phase summaries. It returns ctx.Err() if ctx is cancelled
+// Run sends every phase's probes, waits Timeout after the last one, sends a
+// final progress message with any RTTs not yet reported, and returns the
+// per-phase summaries. It returns ctx.Err() if ctx is cancelled
 // and the Sender's error if a send fails.
 func (s *Session) Run(ctx context.Context) (Result, error) {
 	if s.hooks.Ended != nil {
@@ -169,7 +170,8 @@ func (s *Session) Run(ctx context.Context) (Result, error) {
 
 	total := len(s.probes)
 	var seq uint32
-	ran := 0 // number of phases that ran
+	ran := 0   // number of phases that ran
+	last := "" // name of the last phase that ran
 	for _, ph := range s.cfg.Phases {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
@@ -177,6 +179,7 @@ func (s *Session) Run(ctx context.Context) (Result, error) {
 		if s.hooks.BeforePhase != nil && !s.hooks.BeforePhase(ph.Name) {
 			break
 		}
+		last = ph.Name
 		count := max(ph.Count, 0)
 		secs := (time.Duration(count) * s.cfg.Interval).Seconds()
 		if err := s.sendJSON(MsgPhase, phaseMsg{Phase: ph.Name, Seconds: secs}); err != nil {
@@ -213,6 +216,13 @@ func (s *Session) Run(ctx context.Context) (Result, error) {
 		}
 	}
 	s.finish()
+	if seq > 0 {
+		// Flush the RTTs matched since the last progress message, including
+		// those that arrived during the final wait.
+		if err := s.sendProgress(last, int(seq), total); err != nil {
+			return Result{}, err
+		}
+	}
 	return s.result(ran), nil
 }
 
