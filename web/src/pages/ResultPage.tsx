@@ -30,6 +30,21 @@ const SKIP_TEXT: Record<Exclude<LoadSkip, '' | 'off'>, string> = {
   disabled: 'Not available right now.',
 }
 
+// The ISP name the server stores when it can't tell the ISP.
+const UNKNOWN_ISP = 'Unknown ISP'
+
+// hasPeerGroup reports whether the test is compared with others: it needs an
+// Indian state and a known ISP.
+function hasPeerGroup(t: TestResult): boolean {
+  return t.onMap && t.state !== '' && t.isp !== '' && t.isp !== UNKNOWN_ISP
+}
+
+// peerGroup names who the test is compared with: the same ISP on the same
+// class of connection, mobile data or broadband (Wi-Fi and cable).
+function peerGroup(t: TestResult): string {
+  return `${t.isp} ${t.connType === 'mobile' ? 'mobile' : 'broadband'}`
+}
+
 // BandStat is one headline number, marked with its band in colour and words.
 function BandStat({ label, text, metric, value }: { label: string; text: string; metric: Metric; value: number }) {
   const b = bandOf(metric, value)
@@ -245,11 +260,13 @@ function ResultView({ id }: { id: string }) {
             </div>
           </dl>
 
-          <p className="peer-line">
-            {t.peer.enough
-              ? `Others on ${t.isp} in ${t.state}, last 24 h: loss ${formatPct(t.peer.lossPct)}, ping ${formatMs(t.peer.medianMs)} (${t.peer.tests} tests)`
-              : `Not enough tests on ${t.isp} in ${t.state} yet to compare.`}
-          </p>
+          {hasPeerGroup(t) && (
+            <p className="peer-line">
+              {t.peer.enough
+                ? `Others on ${peerGroup(t)} in ${t.state}, in the 24 h before this test: loss ${formatPct(t.peer.lossPct)}, ping ${formatMs(t.peer.medianMs)} (${t.peer.tests} tests)`
+                : `Not enough tests on ${peerGroup(t)} in ${t.state} yet to compare.`}
+            </p>
+          )}
 
           {!t.onMap && (
             <p className="notice">

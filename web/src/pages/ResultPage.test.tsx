@@ -111,16 +111,48 @@ describe('ResultPage', () => {
     expect(await screen.findByText('Not available right now.')).toBeInTheDocument()
   })
 
-  it('peer comparison', async () => {
+  it('peer comparison names the connection class it compares against', async () => {
     renderResult()
     expect(
-      await screen.findByText('Others on Jio in Maharashtra, last 24 h: loss 0.8%, ping 31 ms (42 tests)'),
+      await screen.findByText(
+        'Others on Jio broadband in Maharashtra, in the 24 h before this test: loss 0.8%, ping 31 ms (42 tests)',
+      ),
     ).toBeInTheDocument()
+  })
+
+  it('cable compares against broadband too', async () => {
+    renderResult({ connType: 'cable' })
+    expect(await screen.findByText(/^Others on Jio broadband in Maharashtra/)).toBeInTheDocument()
+  })
+
+  it('mobile data compares against mobile', async () => {
+    renderResult({ connType: 'mobile', isp: 'Airtel', peer: { ...base.peer, enough: false } })
+    expect(await screen.findByText('Not enough tests on Airtel mobile in Maharashtra yet to compare.')).toBeInTheDocument()
   })
 
   it('not enough peers', async () => {
     renderResult({ peer: { ...base.peer, enough: false } })
-    expect(await screen.findByText('Not enough tests on Jio in Maharashtra yet to compare.')).toBeInTheDocument()
+    expect(await screen.findByText('Not enough tests on Jio broadband in Maharashtra yet to compare.')).toBeInTheDocument()
+  })
+
+  it('no peer line without a state', async () => {
+    renderResult({ state: '', onMap: false, peer: { ...base.peer, enough: false, tests: 0 } })
+    await screen.findByText('3.2%')
+    expect(screen.queryByText(/Not enough tests/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Others on/)).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/ in {2}/)
+  })
+
+  it('no peer line off the map', async () => {
+    renderResult({ country: 'US', onMap: false, peer: { ...base.peer, enough: false, tests: 0 } })
+    await screen.findByText('3.2%')
+    expect(screen.queryByText(/Not enough tests/)).not.toBeInTheDocument()
+  })
+
+  it('no peer line for an unknown ISP', async () => {
+    renderResult({ isp: 'Unknown ISP', peer: { ...base.peer, enough: false, tests: 0 } })
+    await screen.findByText('3.2%')
+    expect(screen.queryByText(/Not enough tests/)).not.toBeInTheDocument()
   })
 
   it('verdict text', async () => {
