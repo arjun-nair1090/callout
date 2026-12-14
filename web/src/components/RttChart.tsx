@@ -18,14 +18,15 @@ function niceMax(v: number): number {
   return steps.find((s) => s >= v) ?? Math.ceil(v / 500) * 500
 }
 
-// runs splits the points into consecutive same-phase runs. Each run starts at
-// the previous run's last point so the line stays continuous.
-function runs(points: Point[]): { phase: PhaseName; idx: number[] }[] {
-  const out: { phase: PhaseName; idx: number[] }[] = []
+// runs splits the points into consecutive same-phase runs. Each run's line
+// starts at the previous run's last point so it stays continuous; first is
+// the run's own first point, unique per run.
+function runs(points: Point[]): { phase: PhaseName; first: number; idx: number[] }[] {
+  const out: { phase: PhaseName; first: number; idx: number[] }[] = []
   points.forEach((p, i) => {
     const last = out[out.length - 1]
     if (last && last.phase === p.phase) last.idx.push(i)
-    else out.push({ phase: p.phase, idx: i > 0 ? [i - 1, i] : [i] })
+    else out.push({ phase: p.phase, first: i, idx: i > 0 ? [i - 1, i] : [i] })
   })
   return out
 }
@@ -51,7 +52,7 @@ export default function RttChart({ points, total }: Props) {
       ))}
       {runs(points).map((r) => (
         <polyline
-          key={r.idx[r.idx.length - 1]}
+          key={r.first}
           data-phase={r.phase}
           className={`rtt-line rtt-${r.phase}`}
           points={r.idx.map((i) => `${x(i).toFixed(1)},${y(points[i].rtt).toFixed(1)}`).join(' ')}

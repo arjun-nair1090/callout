@@ -85,6 +85,29 @@ describe('startDownload', () => {
     stop()
   })
 
+  it('waits 200 ms before retrying after a network error', async () => {
+    vi.useFakeTimers()
+    try {
+      const f = vi.fn(async () => {
+        throw new TypeError('network down')
+      })
+      const stop = startDownload(API, 'tok', 1, f as unknown as typeof fetch)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(f).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(199)
+      expect(f).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(f).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(f).toHaveBeenCalledTimes(7)
+      stop()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(f).toHaveBeenCalledTimes(7)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('stops a stream on 409', async () => {
     const f = vi.fn(async () => new Response('{"error":"x"}', { status: 409 }))
     const stop = startDownload(API, 'tok', 2, f as unknown as typeof fetch)

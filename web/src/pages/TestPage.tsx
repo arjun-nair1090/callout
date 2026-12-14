@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import RttChart from '../components/RttChart'
 import type { ConnType, PhaseName } from '../lib/api'
 import { defaultLoadFor, formatMs, formatPct } from '../lib/format'
-import { runTest, type Progress } from '../lib/runTest'
+import { runTest, type Progress, type TestOutcome } from '../lib/runTest'
 
 const CONN_OPTIONS: { value: ConnType; label: string; hint: string }[] = [
   { value: 'wifi', label: 'Wi-Fi', hint: 'Wireless to your router' },
@@ -22,6 +22,12 @@ const UDP_BLOCKED =
 
 const PROBE_INTERVAL_MS = 50
 const SPIKE_MS = 50
+// Probes in the idle phase, and warm-up probes at the start of each loaded
+// phase that the server leaves out of its numbers (server probe.DefaultConfig).
+const IDLE_PROBES = 600
+const LOAD_WARMUP = 20
+
+const MSG_START_FAILED = 'Something went wrong starting the test. Try again.'
 
 type Status = { kind: 'ready' } | { kind: 'running' } | { kind: 'udp-blocked' } | { kind: 'error'; message: string }
 
@@ -37,17 +43,32 @@ function median(xs: number[]): number {
 }
 
 // liveStats is a rough running summary for the page; the result page shows
-// the server's own numbers. Ping and spikes use the idle phase, like the
-// result. Probes sent in the last round trip are not counted as lost yet.
+// the server's own numbers. Ping, loss and spikes use the idle phase only,
+// like the result.
 function liveStats(p: Progress) {
   const idle = p.points.filter((pt) => pt.phase === 'idle').map((pt) => pt.rtt)
   const med = median(idle)
   const spikes = Number.isNaN(med) ? 0 : idle.filter((r) => r > med + SPIKE_MS).length
-  const finished = p.total > 0 && p.done >= p.total
-  const inFlight = finished ? 0 : Math.min(p.done, Number.isNaN(med) ? 1 : Math.ceil(med / PROBE_INTERVAL_MS) + 1)
-  const settled = p.done - inFlight
-  const loss = settled > 0 ? (Math.max(0, settled - p.points.length) / settled) * 100 : 0
-  const loaded = p.phase === 'idle' ? NaN : median(p.points.filter((pt) => pt.phase === p.phase).map((pt) => pt.rtt))
+  // Probes sent in the last round trip may still be answered, so they don't
+  // count as lost yet. Only an idle-only test's final report settles them:
+  // once a loaded phase starts, late idle echoes are labelled with that phase
+  // (see runTest), so the loss stays at its end-of-idle estimate.
+  const idleSent = Math.min(p.done, IDLE_PROBES)
+  const settledAll = p.total > 0 && p.total <= IDLE_PROBES && p.done >= p.total
+  const inFlight = settledAll
+    ? 0
+    : Math.min(idleSent, Number.isNaN(med) ? 1 : Math.ceil(med / PROBE_INTERVAL_MS) + 1)
+  const settled = idleSent - inFlight
+  const loss = settled > 0 ? (Math.max(0, settled - idle.length) / settled) * 100 : 0
+  const loaded =
+    p.phase === 'idle'
+      ? NaN
+      : median(
+          p.points
+            .filter((pt) => pt.phase === p.phase)
+            .slice(LOAD_WARMUP)
+            .map((pt) => pt.rtt),
+        )
   return { median: med, spikes, loss, loaded }
 }
 
@@ -83,7 +104,12 @@ export default function TestPage() {
     abortRef.current = ctrl
     setStatus({ kind: 'running' })
     setProgress(null)
-    const out = await runTest(conn, load, setProgress, { signal: ctrl.signal })
+    let out: TestOutcome
+    try {
+      out = await runTest(conn, load, setProgress, { signal: ctrl.signal })
+    } catch {
+      out = { kind: 'error', message: MSG_START_FAILED }
+    }
     if (ctrl.signal.aborted) return
     abortRef.current = null
     if (out.kind === 'done') navigate(`/r/${out.testId}`)
@@ -96,7 +122,10 @@ export default function TestPage() {
   return (
     <main className="page test-page">
       <h1>How's your connection to Mumbai, where Indian game servers are?</h1>
-      <p className="lede">A 30-second test of ping, jitter and packet loss over UDP, the way games talk.</p>
+      <p className="lede">
+        A 30-second test (50 seconds with the busy-line check) of ping, jitter and packet loss over UDP, the way
+        games talk.
+      </p>
 
       <fieldset className="conn-picker" disabled={running}>
         <legend>How is this device connected?</legend>

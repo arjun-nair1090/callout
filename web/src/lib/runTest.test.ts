@@ -58,6 +58,7 @@ class FakePC extends EventTarget {
   remoteDescription: RTCSessionDescriptionInit | null = null
   iceGatheringState: RTCIceGatheringState = 'new'
   closed = false
+  closeCalls = 0
 
   constructor() {
     super()
@@ -87,6 +88,7 @@ class FakePC extends EventTarget {
   }
 
   close() {
+    this.closeCalls++
     this.closed = true
     for (const ch of this.channels) ch.close()
   }
@@ -162,6 +164,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 describe('runTest', () => {
@@ -348,6 +351,112 @@ describe('runTest', () => {
       expect(load.stopDownload).toHaveBeenCalledTimes(1)
       expect(pc.closed).toBe(true)
     }
+  })
+
+  it('closes the peer connection exactly once on done, error and abort', async () => {
+    {
+      const { promise } = start()
+      const pc = await connected()
+      pc.control.receive(msg(0x02, { testId: 'x' }))
+      await promise
+      expect(pc.closeCalls).toBe(1)
+    }
+    FakePC.instances = []
+    {
+      const { promise } = start()
+      const pc = await connected()
+      pc.probe.close()
+      await promise
+      expect(pc.closeCalls).toBe(1)
+    }
+    FakePC.instances = []
+    {
+      const ctrl = new AbortController()
+      const promise = runTest('wifi', false, () => {}, {
+        apiBase: API,
+        PeerConnection: FakePC as unknown as typeof RTCPeerConnection,
+        fetch: startFetch() as unknown as typeof fetch,
+        signal: ctrl.signal,
+      })
+      const pc = await connected()
+      ctrl.abort()
+      await promise
+      expect(pc.closeCalls).toBe(1)
+    }
+  })
+
+  it('error when the PeerConnection constructor throws', async () => {
+    class Blocked {
+      constructor() {
+        throw new DOMException('blocked', 'NotSupportedError')
+      }
+    }
+    const out = await runTest('wifi', false, () => {}, {
+      apiBase: API,
+      PeerConnection: Blocked as unknown as typeof RTCPeerConnection,
+      fetch: startFetch() as unknown as typeof fetch,
+    })
+    expect(out).toEqual({
+      kind: 'error',
+      message: 'Your browser blocks WebRTC, which this test needs. Try another browser such as Chrome or Firefox.',
+    })
+  })
+
+  it('error when createDataChannel throws, and closes the peer connection', async () => {
+    class NoChannels extends FakePC {
+      createDataChannel(): FakeChannel {
+        throw new DOMException('blocked', 'NotSupportedError')
+      }
+    }
+    const out = await runTest('wifi', false, () => {}, {
+      apiBase: API,
+      PeerConnection: NoChannels as unknown as typeof RTCPeerConnection,
+      fetch: startFetch() as unknown as typeof fetch,
+    })
+    expect(out.kind).toBe('error')
+    expect(FakePC.instances[0].closeCalls).toBe(1)
+  })
+
+  it('error when RTCPeerConnection is missing', async () => {
+    vi.stubGlobal('RTCPeerConnection', undefined)
+    const f = startFetch()
+    const out = await runTest('wifi', false, () => {}, { apiBase: API, fetch: f as unknown as typeof fetch })
+    expect(out).toEqual({
+      kind: 'error',
+      message: 'Your browser blocks WebRTC, which this test needs. Try another browser such as Chrome or Firefox.',
+    })
+    expect(f).not.toHaveBeenCalled()
+  })
+
+  it('error when the start request takes longer than 15 s', async () => {
+    vi.useFakeTimers()
+    let signal: AbortSignal | undefined
+    const f = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          signal = init?.signal ?? undefined
+          signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+        }),
+    )
+    let outcome: unknown
+    void runTest('wifi', false, () => {}, {
+      apiBase: API,
+      PeerConnection: FakePC as unknown as typeof RTCPeerConnection,
+      fetch: f as unknown as typeof fetch,
+      totalTimeoutMs: 60_000,
+    }).then((o) => {
+      outcome = o
+    })
+    await vi.advanceTimersByTimeAsync(14_900)
+    expect(f).toHaveBeenCalledTimes(1)
+    expect(outcome).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(outcome).toEqual({
+      kind: 'error',
+      message: "Couldn't reach the Callout server. Check your connection and try again.",
+    })
+    expect(signal?.aborted).toBe(true)
+    expect(FakePC.instances[0].closed).toBe(true)
   })
 
   it('stops and closes when aborted', async () => {

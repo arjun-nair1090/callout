@@ -36,12 +36,15 @@ const MSG_PHASE = 0x04
 // Without STUN servers gathering finishes almost at once; this only guards
 // against a browser that never reports completion.
 const GATHER_TIMEOUT_MS = 3000
+// Limit for the start request, so a hung server can't leave the page waiting.
+const START_TIMEOUT_MS = 15_000
 
 const MSG_UNREACHABLE = "Couldn't reach the Callout server. Check your connection and try again."
 const MSG_TIMEOUT = 'The test took too long to finish. Try again.'
 const MSG_LOST = 'The connection dropped during the test. Try again.'
 const MSG_ABORTED = 'The test was stopped.'
 const MSG_FAILED = 'Something went wrong starting the test. Try again.'
+const MSG_NO_WEBRTC = 'Your browser blocks WebRTC, which this test needs. Try another browser such as Chrome or Firefox.'
 
 const isPhase = (v: unknown): v is PhaseName => v === 'idle' || v === 'download' || v === 'upload'
 
@@ -59,6 +62,29 @@ function waitForGathering(pc: RTCPeerConnection): Promise<void> {
       resolve()
     }
   })
+}
+
+// openChannels creates the peer connection and both channels, or returns null
+// when WebRTC is unavailable: browsers or extensions that disable it remove
+// the constructor or make it (or createDataChannel) throw.
+function openChannels(PC: typeof RTCPeerConnection | undefined) {
+  let pc: RTCPeerConnection | undefined
+  try {
+    if (typeof PC !== 'function') return null
+    pc = new PC()
+    const probe = pc.createDataChannel('probe', { ordered: false, maxRetransmits: 0 })
+    const control = pc.createDataChannel('control')
+    probe.binaryType = 'arraybuffer'
+    control.binaryType = 'arraybuffer'
+    return { pc, probe, control }
+  } catch {
+    try {
+      pc?.close()
+    } catch {
+      // nothing to close
+    }
+    return null
+  }
 }
 
 function decodeJSON(data: ArrayBuffer): unknown {
@@ -79,21 +105,21 @@ export function runTest(
   const openTimeoutMs = opts.openTimeoutMs ?? 10_000
   const totalTimeoutMs = opts.totalTimeoutMs ?? 90_000
   const loadStreams = opts.loadStreams ?? 4
-  const PC = opts.PeerConnection ?? RTCPeerConnection
+  // Read from globalThis: a bare RTCPeerConnection throws where WebRTC is missing.
+  const PC = opts.PeerConnection ?? globalThis.RTCPeerConnection
   // Called unbound: fetch throws "Illegal invocation" when called as a method of another object.
   const f: typeof fetch = opts.fetch ?? ((input, init) => fetch(input, init))
 
-  return new Promise<TestOutcome>((resolve) => {
-    const pc = new PC()
-    const probe = pc.createDataChannel('probe', { ordered: false, maxRetransmits: 0 })
-    const control = pc.createDataChannel('control')
-    probe.binaryType = 'arraybuffer'
-    control.binaryType = 'arraybuffer'
+  const channels = openChannels(PC)
+  if (!channels) return Promise.resolve({ kind: 'error', message: MSG_NO_WEBRTC })
+  const { pc, probe, control } = channels
 
+  return new Promise<TestOutcome>((resolve) => {
     const http = new AbortController() // cancels the start request
     let finished = false
     let opened = false
     let openTimer: ReturnType<typeof setTimeout> | undefined
+    let startTimer: ReturnType<typeof setTimeout> | undefined
     let stopLoad: (() => void) | null = null
     let token = ''
     const points: Progress['points'] = []
@@ -110,6 +136,7 @@ export function runTest(
       if (finished) return
       finished = true
       clearTimeout(openTimer)
+      clearTimeout(startTimer)
       clearTimeout(totalTimer)
       opts.signal?.removeEventListener('abort', onAbort)
       http.abort()
@@ -177,6 +204,9 @@ export function runTest(
           if (!isPhase(msg.phase)) return
           phase = msg.phase
           // rtts holds only the RTTs matched since the previous progress message.
+          // The protocol carries no phase per RTT, so each batch takes the
+          // message's phase: just after a phase change, the last few RTTs of
+          // the previous phase are labelled (and coloured) as the new one.
           const rtts = Array.isArray(msg.rtts) ? msg.rtts : []
           for (const rtt of rtts) {
             if (typeof rtt === 'number') points.push({ rtt, phase })
@@ -199,7 +229,9 @@ export function runTest(
         if (finished) return
         const sdp = pc.localDescription?.sdp
         if (!sdp) throw new Error('no local description')
+        startTimer = setTimeout(() => finish({ kind: 'error', message: MSG_UNREACHABLE }), START_TIMEOUT_MS)
         const res = await startTest(apiBase, { sdp, connType, load }, f, http.signal)
+        clearTimeout(startTimer)
         if (finished) return
         token = res.loadToken ?? ''
         await pc.setRemoteDescription({ type: 'answer', sdp: res.sdp })

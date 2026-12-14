@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -90,7 +90,7 @@ describe('TestPage', () => {
     expect(mocks.runTest).toHaveBeenCalledWith('wifi', true, expect.any(Function), expect.anything())
     expect(startButton()).toBeDisabled()
 
-    await vi.waitFor(() => report !== undefined)
+    expect(report).toBeTypeOf('function')
     report({
       phase: 'download',
       done: 620,
@@ -108,6 +108,65 @@ describe('TestPage', () => {
 
     finish({ kind: 'done', testId: 'abc' })
     expect(await screen.findByText('result abc')).toBeInTheDocument()
+  })
+
+  it('live loss uses the idle phase and ping under load skips warm-up', async () => {
+    const user = userEvent.setup()
+    let report!: (p: Progress) => void
+    mocks.runTest.mockImplementation((_c, _l, onProgress: (p: Progress) => void) => {
+      report = onProgress
+      return new Promise<TestOutcome>(() => {})
+    })
+    renderAt('/?conn=wifi')
+    await user.click(startButton())
+    expect(report).toBeTypeOf('function')
+    const idle = Array.from({ length: 590 }, () => ({ rtt: 20, phase: 'idle' as const }))
+    const warmup = Array.from({ length: 20 }, () => ({ rtt: 500, phase: 'download' as const }))
+    const loaded = Array.from({ length: 10 }, () => ({ rtt: 80, phase: 'download' as const }))
+    // 600 idle probes, 590 answered, 2 still counted as in flight: 8 of 598 lost.
+    // Loaded-phase points don't count towards loss.
+    act(() => report({ phase: 'download', done: 700, total: 1000, points: [...idle, ...warmup, ...loaded] }))
+    expect(screen.getByText('Loss so far').nextElementSibling).toHaveTextContent('1.3%')
+    expect(screen.getByText('Ping under load').nextElementSibling).toHaveTextContent('80 ms')
+  })
+
+  it('settles live loss on the final report of an idle-only test', async () => {
+    const user = userEvent.setup()
+    let report!: (p: Progress) => void
+    mocks.runTest.mockImplementation((_c, _l, onProgress: (p: Progress) => void) => {
+      report = onProgress
+      return new Promise<TestOutcome>(() => {})
+    })
+    renderAt('/?conn=mobile')
+    await user.click(startButton())
+    const idle = Array.from({ length: 597 }, () => ({ rtt: 30, phase: 'idle' as const }))
+    act(() => report({ phase: 'idle', done: 600, total: 600, points: idle }))
+    expect(screen.getByText('Loss so far').nextElementSibling).toHaveTextContent('0.5%')
+    expect(screen.queryByText('Ping under load')).not.toBeInTheDocument()
+  })
+
+  it('aborts a running test when the page unmounts', async () => {
+    const user = userEvent.setup()
+    let signal: AbortSignal | undefined
+    mocks.runTest.mockImplementation((_c, _l, _p, opts: { signal?: AbortSignal }) => {
+      signal = opts.signal
+      return new Promise<TestOutcome>(() => {})
+    })
+    const { unmount } = renderAt('/?conn=wifi')
+    await user.click(startButton())
+    expect(signal).toBeInstanceOf(AbortSignal)
+    expect(signal?.aborted).toBe(false)
+    unmount()
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('shows an error if the test client throws', async () => {
+    const user = userEvent.setup()
+    mocks.runTest.mockRejectedValue(new Error('boom'))
+    renderAt('/?conn=wifi')
+    await user.click(startButton())
+    expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong starting the test. Try again.')
+    expect(startButton()).toBeEnabled()
   })
 
   it('explains udp-blocked', async () => {
