@@ -29,9 +29,11 @@ func For(t store.Test, peer store.Agg) Verdict {
 	}
 	loss := t.LossPct
 	ratio := math.Round(loss / math.Max(peer.LossPct, 0.1))
+	// An unknown ISP has no peer group, whatever peer holds.
+	compared := peer.Enough && store.HasPeerGroup(isp)
 
 	switch {
-	case peer.Enough && loss >= 1 && ratio >= 3:
+	case compared && loss >= 1 && ratio >= 3:
 		text := fmt.Sprintf("Your packet loss is %.0f× worse than others on %s in %s, so the problem is most likely %s, not %s.",
 			ratio, group, state, homeCause[t.ConnType], isp)
 		switch t.ConnType {
@@ -42,11 +44,11 @@ func For(t store.Test, peer store.Agg) Verdict {
 		}
 		return Verdict{"home", text}
 
-	case peer.Enough && loss >= 1 && peer.LossPct >= 1:
+	case compared && loss >= 1 && peer.LossPct >= 1:
 		return Verdict{"isp", fmt.Sprintf("Others on %s in %s are losing packets too. This looks like a problem on %s's network. Send them this page.",
 			group, state, isp)}
 
-	case peer.Enough && loss >= 1:
+	case compared && loss >= 1:
 		return Verdict{"lossy", fmt.Sprintf("You're losing %.1f%% of packets on the way to Mumbai, a bit more than others on %s in %s (%.1f%%). It could be %s or a local %s issue. %s",
 			loss, group, state, peer.LossPct, lossyCauses[t.ConnType], isp, lossyNextStep[t.ConnType])}
 
@@ -59,8 +61,8 @@ func For(t store.Test, peer store.Agg) Verdict {
 			loss, group, state, isp)}
 
 	case t.Load != nil && isBadGrade(t.Load.Grade):
-		return Verdict{"bloat", fmt.Sprintf("Your ping jumps from %.0f ms to %.0f ms when the line is busy (grade %s). That's bufferbloat: games lag whenever someone downloads, uploads or streams. Turning on SQM or Smart QoS in your router usually fixes it.",
-			math.Round(t.MedianMs), math.Round(t.MedianMs+t.Load.BloatMs), t.Load.Grade)}
+		return Verdict{"bloat", fmt.Sprintf("Your ping jumps from %.0f ms to %.0f ms when the line is busy (grade %s). %s",
+			math.Round(t.MedianMs), math.Round(t.MedianMs+t.Load.BloatMs), t.Load.Grade, bloatAdvice[t.ConnType == "mobile"])}
 
 	case t.Spikes >= 10:
 		text := fmt.Sprintf("No packet loss, but %d lag spikes.", t.Spikes)
@@ -101,6 +103,12 @@ var (
 		"wifi":   "Test again on a cable or at a different time to narrow it down.",
 		"cable":  "Test again at a different time to narrow it down.",
 		"mobile": "Test again from another spot or at a different time to narrow it down.",
+	}
+	// bloatAdvice is keyed by whether the test was on mobile data, where
+	// there is no router to configure.
+	bloatAdvice = map[bool]string{
+		false: "That's bufferbloat: games lag whenever someone downloads, uploads or streams. Turning on SQM or Smart QoS in your router usually fixes it.",
+		true:  "That's bufferbloat on the mobile network: games lag whenever your phone downloads, uploads or streams. Pause other downloads and streams on the phone while you play.",
 	}
 	spikeCause = map[string]string{
 		"wifi":   "Usually someone else is using the internet, or it's Wi-Fi interference.",

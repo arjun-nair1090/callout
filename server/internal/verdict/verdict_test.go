@@ -90,6 +90,17 @@ func TestLossyUnknownISP(t *testing.T) {
 	check(t, got, "lossy", "You're losing 2.0% of packets on the way to Mumbai. We couldn't tell which ISP you're on, so there's no one to compare you with.")
 }
 
+// An unknown ISP is never compared, even if handed a peer aggregate.
+func TestUnknownISPNeverCompared(t *testing.T) {
+	for _, loss := range []float64{3, 2, 1.5} {
+		tt := test("cable", store.UnknownISP, "Goa", stats.Summary{LossPct: loss}, nil)
+		got := For(tt, store.Agg{Enough: true, LossPct: 1.2})
+		if got.Kind != "lossy" || strings.Contains(got.Text, store.UnknownISP) {
+			t.Errorf("loss %v: %+v", loss, got)
+		}
+	}
+}
+
 func TestLossBeatsBloat(t *testing.T) {
 	tt := test("wifi", "Jio", "Delhi", stats.Summary{LossPct: 1, MedianMs: 20}, &store.Load{BloatMs: 250, Grade: "D"})
 	if got := For(tt, store.Agg{}); got.Kind != "lossy" {
@@ -101,6 +112,12 @@ func TestBloat(t *testing.T) {
 	tt := test("wifi", "Airtel", "Maharashtra", stats.Summary{LossPct: 0.2, MedianMs: 20, Spikes: 30}, &store.Load{BloatMs: 250, Grade: "D"})
 	got := For(tt, store.Agg{Enough: true, LossPct: 0.1})
 	check(t, got, "bloat", "Your ping jumps from 20 ms to 270 ms when the line is busy (grade D). That's bufferbloat: games lag whenever someone downloads, uploads or streams. Turning on SQM or Smart QoS in your router usually fixes it.")
+}
+
+func TestBloatMobile(t *testing.T) {
+	tt := test("mobile", "Jio", "Goa", stats.Summary{MedianMs: 40}, &store.Load{BloatMs: 250, Grade: "D"})
+	got := For(tt, store.Agg{})
+	check(t, got, "bloat", "Your ping jumps from 40 ms to 290 ms when the line is busy (grade D). That's bufferbloat on the mobile network: games lag whenever your phone downloads, uploads or streams. Pause other downloads and streams on the phone while you play.")
 }
 
 func TestBloatRoundsMs(t *testing.T) {
@@ -145,10 +162,12 @@ func TestMobileNeverBlamesHomeLine(t *testing.T) {
 		{stats.Summary{}, store.Agg{}},
 	}
 	for _, c := range cases {
-		text := For(test("mobile", "Jio", "Goa", c.s, nil), c.peer).Text
-		for _, bad := range []string{"Wi-Fi", "home line", "router", "cable"} {
-			if strings.Contains(text, bad) {
-				t.Errorf("mobile verdict mentions %q: %q", bad, text)
+		for _, l := range []*store.Load{nil, {BloatMs: 250, Grade: "D"}} {
+			text := For(test("mobile", "Jio", "Goa", c.s, l), c.peer).Text
+			for _, bad := range []string{"Wi-Fi", "home line", "router", "cable"} {
+				if strings.Contains(text, bad) {
+					t.Errorf("mobile verdict mentions %q: %q", bad, text)
+				}
 			}
 		}
 	}
