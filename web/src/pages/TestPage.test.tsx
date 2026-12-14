@@ -128,6 +128,9 @@ describe('TestPage', () => {
     act(() => report({ phase: 'download', done: 700, total: 1000, points: [...idle, ...warmup, ...loaded] }))
     expect(screen.getByText('Loss so far').nextElementSibling).toHaveTextContent('1.3%')
     expect(screen.getByText('Ping under load').nextElementSibling).toHaveTextContent('80 ms')
+    // Live ping and loss carry the same band colours as the result and map.
+    expect(screen.getByText('Loss so far').closest('[data-band]')).toHaveAttribute('data-band', 'bad')
+    expect(screen.getByText('Median ping').closest('[data-band]')).toHaveAttribute('data-band', 'clean')
   })
 
   it('settles live loss on the final report of an idle-only test', async () => {

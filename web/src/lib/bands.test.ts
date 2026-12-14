@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { BAND_COLORS, METRIC_LEGEND, band, metricText } from './bands'
+import { BAND_COLORS, METRIC_LEGEND, band, bandOf, bandWord, gradeBand, metricText } from './bands'
 import type { Band, Metric } from './bands'
 
 const ok = { enough: true, lossPct: 0, medianMs: 0, bloatEnough: true, bloatMs: 0 }
@@ -60,5 +60,34 @@ describe('metricText', () => {
     expect(metricText('ping', a)).toBe('24 ms ping')
     expect(metricText('bloat', a)).toBe('+45 ms under load')
     expect(metricText('ping', { ...a, enough: false })).toBe('not enough data')
+  })
+})
+
+describe('bandOf', () => {
+  it('bands a single value with the same limits as band', () => {
+    expect([0.2, 0.7, 2, 5].map((v) => bandOf('loss', v))).toEqual(['clean', 'minor', 'bad', 'severe'])
+    expect([12, 45, 80, 140].map((v) => bandOf('ping', v))).toEqual(['clean', 'minor', 'bad', 'severe'])
+    expect([10, 45, 150, 300].map((v) => bandOf('bloat', v))).toEqual(['clean', 'minor', 'bad', 'severe'])
+  })
+})
+
+describe('gradeBand', () => {
+  it('matches the lag-under-load legend: A+/A, B, C, D/F', () => {
+    expect(['A+', 'A', 'B', 'C', 'D', 'F'].map(gradeBand)).toEqual([
+      'clean', 'clean', 'minor', 'bad', 'severe', 'severe',
+    ])
+  })
+
+  it('is nodata for an unknown grade', () => {
+    expect(gradeBand('?')).toBe('nodata')
+  })
+})
+
+describe('bandWord', () => {
+  it('names a band in words, from the legend', () => {
+    expect(bandWord('loss', 'bad')).toBe('Bad')
+    expect(bandWord('ping', 'clean')).toBe('Fast')
+    expect(bandWord('ping', 'severe')).toBe('Very slow')
+    expect(bandWord('loss', 'nodata')).toBe('Not enough data')
   })
 })

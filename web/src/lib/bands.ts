@@ -17,12 +17,23 @@ const LIMITS: Record<Metric, [number, number, number]> = {
 // the publication threshold (bloat has its own threshold).
 export function band(metric: Metric, a: Agg): Band {
   if (metric === 'bloat' ? !a.bloatEnough : !a.enough) return 'nodata'
-  const v = metric === 'loss' ? a.lossPct : metric === 'ping' ? a.medianMs : a.bloatMs
+  return bandOf(metric, metric === 'loss' ? a.lossPct : metric === 'ping' ? a.medianMs : a.bloatMs)
+}
+
+// bandOf classifies a single measured value, e.g. one test's loss.
+export function bandOf(metric: Metric, v: number): Exclude<Band, 'nodata'> {
   const [clean, minor, bad] = LIMITS[metric]
   if (v < clean) return 'clean'
   if (v < minor) return 'minor'
   if (v < bad) return 'bad'
   return 'severe'
+}
+
+const GRADE_BAND: Record<string, Band> = { 'A+': 'clean', A: 'clean', B: 'minor', C: 'bad', D: 'severe', F: 'severe' }
+
+// gradeBand gives a lag-under-load grade the band of its bloat range.
+export function gradeBand(grade: string): Band {
+  return GRADE_BAND[grade] ?? 'nodata'
 }
 
 // Okabe-Ito based, readable on the dark background and distinguishable with
@@ -51,6 +62,13 @@ export const METRIC_LEGEND: Record<Metric, string[]> = {
 }
 
 export const NODATA_LABEL = 'Not enough data'
+
+// bandWord names a band in words, e.g. "Fast" for clean ping, so colour is
+// never the only cue.
+export function bandWord(metric: Metric, b: Band): string {
+  if (b === 'nodata') return NODATA_LABEL
+  return METRIC_LEGEND[metric][DATA_BANDS.indexOf(b)].split(':')[0]
+}
 
 // metricText formats an aggregate's value for a metric, e.g. "1.2% loss".
 export function metricText(metric: Metric, a: Agg): string {

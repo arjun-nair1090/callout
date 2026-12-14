@@ -22,6 +22,10 @@ export default function App() {
     <>
       <header className="site-header">
         <Link to="/" className="brand">
+          <svg className="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 2 22 12 12 22 2 12Z" fill="none" stroke="currentColor" strokeWidth="2" />
+            <path d="M12 8.5 15.5 12 12 15.5 8.5 12Z" fill="currentColor" />
+          </svg>
           Callout
         </Link>
         <nav aria-label="Main">

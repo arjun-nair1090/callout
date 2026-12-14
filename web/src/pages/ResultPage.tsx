@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import GradeBadge from '../components/GradeBadge'
 import { ApiError, getTest } from '../lib/api'
 import type { ConnType, LoadResult, LoadSkip, TestResult } from '../lib/api'
+import { BAND_COLORS, bandOf, bandWord } from '../lib/bands'
+import type { Band, Metric } from '../lib/bands'
 import { formatMs, formatPct } from '../lib/format'
 
 const CONN_LABEL: Record<ConnType, string> = { wifi: 'Wi-Fi', cable: 'Cable', mobile: 'Mobile data' }
@@ -28,22 +31,42 @@ const SKIP_TEXT: Record<Exclude<LoadSkip, '' | 'off'>, string> = {
   disabled: 'Not available right now.',
 }
 
+function bandStyle(b: Band): CSSProperties {
+  return { '--band': BAND_COLORS[b] } as CSSProperties
+}
+
+// BandStat is one headline number, marked with its band in colour and words.
+function BandStat({ label, text, metric, value }: { label: string; text: string; metric: Metric; value: number }) {
+  const b = bandOf(metric, value)
+  return (
+    <div className="band-stat" data-band={b} style={bandStyle(b)}>
+      <dt>{label}</dt>
+      <dd>
+        <span className="num">{text}</span>
+        <span className="band-word">{bandWord(metric, b)}</span>
+      </dd>
+    </div>
+  )
+}
+
+// Bars compares idle and loaded ping on one scale. Idle is banded as ping;
+// each loaded bar by the lag the load adds, like the grade.
 function Bars({ idle, load }: { idle: number; load: LoadResult }) {
   const rows = [
-    { key: 'idle', label: 'Idle', ms: idle },
-    { key: 'download', label: 'While downloading', ms: load.downMedianMs },
-    { key: 'upload', label: 'While uploading', ms: load.upMedianMs },
+    { key: 'idle', label: 'Idle', ms: idle, band: bandOf('ping', idle) },
+    { key: 'download', label: 'While downloading', ms: load.downMedianMs, band: bandOf('bloat', load.downMedianMs - idle) },
+    { key: 'upload', label: 'While uploading', ms: load.upMedianMs, band: bandOf('bloat', load.upMedianMs - idle) },
   ]
   const max = Math.max(...rows.map((r) => r.ms), 1)
   return (
     <ul className="load-bars">
       {rows.map((r) => (
-        <li key={r.key}>
+        <li key={r.key} data-band={r.band} style={bandStyle(r.band)}>
           <span className="load-bar-label">{r.label}</span>
           <span className="load-bar-track">
-            <span className={`load-bar-fill rtt-${r.key}`} style={{ width: `${(r.ms / max) * 100}%` }} />
+            <span className="load-bar-fill" style={{ width: `${(r.ms / max) * 100}%` }} />
           </span>
-          <span className="load-bar-value">{formatMs(r.ms)}</span>
+          <span className="load-bar-value num">{formatMs(r.ms)}</span>
         </li>
       ))}
     </ul>
@@ -53,21 +76,26 @@ function Bars({ idle, load }: { idle: number; load: LoadResult }) {
 function LagUnderLoad({ t }: { t: TestResult }) {
   const { load } = t
   return (
-    <section className="result-section">
+    <section className="result-section load-section">
       <h2>Lag under load</h2>
       {load ? (
-        <>
-          <GradeBadge grade={load.grade} />
-          <Bars idle={t.medianMs} load={load} />
-          {(load.downLossPct > 0 || load.upLossPct > 0) && (
-            <p>
-              Loss under load: {formatPct(load.downLossPct)} downloading, {formatPct(load.upLossPct)} uploading
+        <div className="load-body">
+          <div className="grade">
+            <GradeBadge grade={load.grade} />
+            <span className="grade-caption num">+{formatMs(load.bloatMs)} under load</span>
+          </div>
+          <div className="load-detail">
+            <Bars idle={t.medianMs} load={load} />
+            {(load.downLossPct > 0 || load.upLossPct > 0) && (
+              <p className="load-loss">
+                Loss under load: {formatPct(load.downLossPct)} downloading, {formatPct(load.upLossPct)} uploading
+              </p>
+            )}
+            <p className="secondary">
+              ~{Math.round(load.downMbps)} Mbps down · ~{Math.round(load.upMbps)} Mbps up
             </p>
-          )}
-          <p className="lede">
-            ~{Math.round(load.downMbps)} Mbps down · ~{Math.round(load.upMbps)} Mbps up
-          </p>
-        </>
+          </div>
+        </div>
       ) : t.loadSkip === 'off' ? (
         <p>
           Busy-line test was off. <Link to={`/?conn=${t.connType}&load=1`}>Run again with it</Link>
@@ -152,27 +180,31 @@ function ResultView({ id }: { id: string }) {
 
   const t = state.t
   return (
-    <main className="page">
+    <main className="page result-page">
       <h1>
-        {[t.isp, t.state, CONN_LABEL[t.connType], formatWhen(t.createdAt)].filter(Boolean).join(' · ')}
+        {/* Each part wraps as a whole, so "Wi-Fi" never splits at its hyphen. */}
+        {[t.isp, t.state, CONN_LABEL[t.connType], formatWhen(t.createdAt)].filter(Boolean).map((part, i) => (
+          <Fragment key={i}>
+            {i > 0 && ' · '}
+            <span className="nowrap">{part}</span>
+          </Fragment>
+        ))}
       </h1>
 
       <dl className="stats big-stats">
-        <div>
-          <dt>Loss</dt>
-          <dd>{formatPct(t.lossPct)}</dd>
-        </div>
-        <div>
-          <dt>Median ping</dt>
-          <dd>{formatMs(t.medianMs)}</dd>
-        </div>
+        <BandStat label="Loss" text={formatPct(t.lossPct)} metric="loss" value={t.lossPct} />
+        <BandStat label="Median ping" text={formatMs(t.medianMs)} metric="ping" value={t.medianMs} />
         <div>
           <dt>Jitter</dt>
-          <dd>{formatMs(t.jitterMs)}</dd>
+          <dd>
+            <span className="num">{formatMs(t.jitterMs)}</span>
+          </dd>
         </div>
         <div>
           <dt>Spikes</dt>
-          <dd>{t.spikes}</dd>
+          <dd>
+            <span className="num">{t.spikes}</span>
+          </dd>
         </div>
       </dl>
 

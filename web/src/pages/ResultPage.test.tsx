@@ -247,4 +247,21 @@ describe('ResultPage', () => {
     const section = screen.getByRole('heading', { name: 'Lag under load' }).parentElement!
     expect(section.querySelectorAll('p')).toHaveLength(0)
   })
+  it('marks loss and ping with their band, in colour and words', async () => {
+    renderResult()
+    const loss = await screen.findByText('3.2%')
+    expect(loss.closest('[data-band]')).toHaveAttribute('data-band', 'severe')
+    expect(loss.closest('dd')).toHaveTextContent('Severe')
+    const ping = screen.getAllByText('24 ms')[0]
+    expect(ping.closest('[data-band]')).toHaveAttribute('data-band', 'clean')
+    expect(ping.closest('dd')).toHaveTextContent('Fast')
+  })
+
+  it('colours the grade and the loaded bars by how much lag the load adds', async () => {
+    renderResult()
+    expect(await screen.findByLabelText('Grade C')).toHaveAttribute('data-band', 'bad')
+    expect(screen.getByText('+156 ms under load')).toBeInTheDocument()
+    const bars = screen.getAllByRole('listitem')
+    expect(bars.map((li) => li.getAttribute('data-band'))).toEqual(['clean', 'bad', 'bad'])
+  })
 })

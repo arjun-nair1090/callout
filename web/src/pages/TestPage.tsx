@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import RttChart from '../components/RttChart'
 import type { ConnType, PhaseName } from '../lib/api'
+import { BAND_COLORS, bandOf } from '../lib/bands'
+import type { Metric } from '../lib/bands'
 import { defaultLoadFor, formatMs, formatPct } from '../lib/format'
 import { runTest, type Progress, type TestOutcome } from '../lib/runTest'
 
@@ -70,6 +73,13 @@ function liveStats(p: Progress) {
             .map((pt) => pt.rtt),
         )
   return { median: med, spikes, loss, loaded }
+}
+
+// bandProps marks a live number with its band; none until there is a value.
+function bandProps(metric: Metric, v: number) {
+  if (Number.isNaN(v)) return {}
+  const b = bandOf(metric, v)
+  return { 'data-band': b, style: { '--band': BAND_COLORS[b] } as CSSProperties }
 }
 
 export default function TestPage() {
@@ -166,7 +176,7 @@ export default function TestPage() {
       </button>
 
       {status.kind === 'udp-blocked' && (
-        <p className="notice" role="alert">
+        <p className="notice is-warn" role="alert">
           {UDP_BLOCKED}
         </p>
       )}
@@ -180,6 +190,7 @@ export default function TestPage() {
         <section className="live" aria-live="polite">
           <div className="live-head">
             <span className={`phase phase-${progress?.phase ?? 'idle'}`}>
+              <span className="live-dot" aria-hidden="true" />
               {progress ? PHASE_LABEL[progress.phase] : 'Connecting to Mumbai…'}
             </span>
             {progress && progress.total > 0 && (
@@ -189,11 +200,11 @@ export default function TestPage() {
           <RttChart points={progress?.points ?? []} total={progress?.total ?? 0} />
           {stats && (
             <dl className="stats">
-              <div>
+              <div className="band-stat" {...bandProps('ping', stats.median)}>
                 <dt>Median ping</dt>
                 <dd>{Number.isNaN(stats.median) ? '–' : formatMs(stats.median)}</dd>
               </div>
-              <div>
+              <div className="band-stat" {...bandProps('loss', stats.loss)}>
                 <dt>Loss so far</dt>
                 <dd>{formatPct(stats.loss)}</dd>
               </div>

@@ -8,6 +8,9 @@ export const INDIA: LngLatBoundsLike = [
   [97.5, 37.2],
 ]
 
+// State borders in the page background colour, so states read as tiles.
+const BORDER = '#0b1322'
+
 const ATTRIBUTION =
   '<a href="https://github.com/datameet/maps/tree/b3fbbde595310b397a55d718e0958ce249a4fa1f/States">DataMeet India community</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)'
 
@@ -31,7 +34,8 @@ export function mapStyle(): StyleSpecification {
       states: { type: 'geojson', data: statesURL(), promoteId: 'name', attribution: ATTRIBUTION },
     },
     layers: [
-      { id: 'background', type: 'background', paint: { 'background-color': '#0b0f17' } },
+      // Transparent, so the frame's grid shows through like a minimap.
+      { id: 'background', type: 'background', paint: { 'background-color': 'rgba(0, 0, 0, 0)' } },
       { id: 'states-fill', type: 'fill', source: 'states', paint: { 'fill-color': BAND_COLORS.nodata } },
       {
         id: 'states-line',
@@ -43,8 +47,8 @@ export function mapStyle(): StyleSpecification {
             ['boolean', ['feature-state', 'selected'], false],
             '#ffffff',
             ['boolean', ['feature-state', 'hover'], false],
-            '#e6ebf2',
-            '#0b0f17',
+            '#e8edf6',
+            BORDER,
           ],
           'line-width': [
             'case',
