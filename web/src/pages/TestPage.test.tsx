@@ -39,6 +39,13 @@ describe('TestPage', () => {
     )
   })
 
+  it('warns before starting that leaving the tab stops the test', () => {
+    renderAt()
+    expect(
+      screen.getByText('Keep this tab open while it runs. Switching away stops the test.'),
+    ).toBeInTheDocument()
+  })
+
   it('Start disabled until type picked', async () => {
     const user = userEvent.setup()
     renderAt()

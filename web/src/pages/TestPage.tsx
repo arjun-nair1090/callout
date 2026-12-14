@@ -261,6 +261,7 @@ export default function TestPage() {
       <button type="button" className="start" disabled={!conn || running} onClick={start}>
         Start test
       </button>
+      <p className="start-note">Keep this tab open while it runs. Switching away stops the test.</p>
 
       {status.kind === 'udp-blocked' && (
         <p className="notice is-warn" role="alert">
