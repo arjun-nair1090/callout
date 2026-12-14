@@ -1,0 +1,64 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
+import { BAND_COLORS, METRIC_LEGEND, band, metricText } from './bands'
+import type { Band, Metric } from './bands'
+
+const ok = { enough: true, lossPct: 0, medianMs: 0, bloatEnough: true, bloatMs: 0 }
+
+function bandsFor(metric: Metric, field: 'lossPct' | 'medianMs' | 'bloatMs', values: number[]): Band[] {
+  return values.map((v) => band(metric, { ...ok, [field]: v }))
+}
+
+describe('band', () => {
+  it('bands packet loss at 0.5 / 1 / 3 %', () => {
+    expect(bandsFor('loss', 'lossPct', [0, 0.49, 0.5, 0.99, 1, 2.99, 3, 40])).toEqual([
+      'clean', 'clean', 'minor', 'minor', 'bad', 'bad', 'severe', 'severe',
+    ])
+  })
+
+  it('bands ping at 30 / 60 / 100 ms', () => {
+    expect(bandsFor('ping', 'medianMs', [29, 30, 59, 60, 99, 100])).toEqual([
+      'clean', 'minor', 'minor', 'bad', 'bad', 'severe',
+    ])
+  })
+
+  it('bands lag under load at 30 / 60 / 200 ms', () => {
+    expect(bandsFor('bloat', 'bloatMs', [29, 30, 59, 60, 199, 200])).toEqual([
+      'clean', 'minor', 'minor', 'bad', 'bad', 'severe',
+    ])
+  })
+
+  it('is nodata for loss and ping without enough tests', () => {
+    expect(band('loss', { ...ok, enough: false })).toBe('nodata')
+    expect(band('ping', { ...ok, enough: false })).toBe('nodata')
+  })
+
+  it('uses bloatEnough, not enough, for lag under load', () => {
+    expect(band('bloat', { ...ok, bloatEnough: false })).toBe('nodata')
+    expect(band('bloat', { ...ok, enough: false, bloatMs: 75 })).toBe('bad')
+    expect(band('loss', { ...ok, bloatEnough: false, lossPct: 0.2 })).toBe('clean')
+  })
+})
+
+describe('band styling', () => {
+  it('has a distinct hex colour for every band', () => {
+    const colors = Object.values(BAND_COLORS)
+    expect(Object.keys(BAND_COLORS).sort()).toEqual(['bad', 'clean', 'minor', 'nodata', 'severe'])
+    for (const c of colors) expect(c).toMatch(/^#[0-9a-f]{6}$/i)
+    expect(new Set(colors).size).toBe(colors.length)
+  })
+
+  it('labels the four data bands of every metric', () => {
+    for (const m of ['loss', 'ping', 'bloat'] as const) expect(METRIC_LEGEND[m]).toHaveLength(4)
+  })
+})
+
+describe('metricText', () => {
+  it('formats the value of each metric, or says there is not enough data', () => {
+    const a = { ...ok, lossPct: 1.24, medianMs: 23.6, bloatMs: 45 }
+    expect(metricText('loss', a)).toBe('1.2% loss')
+    expect(metricText('ping', a)).toBe('24 ms ping')
+    expect(metricText('bloat', a)).toBe('+45 ms under load')
+    expect(metricText('ping', { ...a, enough: false })).toBe('not enough data')
+  })
+})

@@ -106,3 +106,83 @@ export async function getTest(
   if (!res.ok) throw new ApiError(res.status, await errorMessage(res))
   return (await res.json()) as TestResult
 }
+
+export type MapWindow = '24h' | '7d'
+
+// MapQuery filters the map and heatmap; conn '' means every connection type.
+export type MapQuery = { window: MapWindow; conn: ConnType | '' }
+
+// MapCell aggregates one state x ISP; isp '' is the whole-state total. Medians
+// are zero when `enough` (or `bloatEnough` for bloat) is false.
+export type MapCell = {
+  state: string
+  isp: string
+  tests: number
+  testers: number
+  enough: boolean
+  lossPct: number
+  medianMs: number
+  jitterMs: number
+  loadTests: number
+  bloatEnough: boolean
+  bloatMs: number
+}
+
+export type MapResponse = {
+  window: MapWindow
+  generatedAt: string
+  cells: MapCell[]
+}
+
+// HeatmapRow aggregates one ISP in one IST hour (0-23).
+export type HeatmapRow = {
+  isp: string
+  hour: number
+  tests: number
+  enough: boolean
+  lossPct: number
+  medianMs: number
+  loadTests: number
+  bloatEnough: boolean
+  bloatMs: number
+}
+
+export type HeatmapResponse = {
+  state: string
+  rows: HeatmapRow[]
+}
+
+function mapParams(q: MapQuery, extra: Record<string, string> = {}): string {
+  const p = new URLSearchParams(extra)
+  p.set('window', q.window)
+  if (q.conn) p.set('conn', q.conn)
+  return p.toString()
+}
+
+async function getJSON<T>(url: string, f: typeof fetch, signal?: AbortSignal): Promise<T> {
+  const res = await f(url, { signal })
+  if (!res.ok) throw new ApiError(res.status, await errorMessage(res))
+  return (await res.json()) as T
+}
+
+// getMap fetches the per state x ISP aggregates. It throws ApiError on an HTTP
+// error and TypeError when the server can't be reached.
+export function getMap(
+  q: MapQuery,
+  apiBase: string = API_BASE,
+  f: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<MapResponse> {
+  return getJSON(`${apiBase}/api/map?${mapParams(q)}`, f, signal)
+}
+
+// getHeatmap fetches one state's ISP x IST-hour aggregates.
+export function getHeatmap(
+  state: string,
+  q: MapQuery,
+  apiBase: string = API_BASE,
+  f: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<HeatmapResponse> {
+  return getJSON(`${apiBase}/api/heatmap?${mapParams(q, { state })}`, f, signal)
+}

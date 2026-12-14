@@ -1,16 +1,10 @@
+import { Suspense, lazy } from 'react'
 import { Link, NavLink, Route, Routes } from 'react-router-dom'
 import ResultPage from './pages/ResultPage'
 import TestPage from './pages/TestPage'
 
-// Placeholder until the map page is built.
-function MapPage() {
-  return (
-    <main className="page">
-      <h1>Map</h1>
-      <p className="lede">Packet loss and ping by state and ISP.</p>
-    </main>
-  )
-}
+// MapLibre is large, so the map page loads on demand.
+const MapPage = lazy(() => import('./pages/MapPage'))
 
 function NotFound() {
   return (
@@ -40,9 +34,22 @@ export default function App() {
       <Routes>
         <Route path="/" element={<TestPage />} />
         <Route path="/r/:id" element={<ResultPage />} />
-        <Route path="/map" element={<MapPage />} />
+        <Route
+          path="/map"
+          element={
+            <Suspense fallback={<main className="page" aria-busy="true" />}>
+              <MapPage />
+            </Suspense>
+          }
+        />
         <Route path="*" element={<NotFound />} />
       </Routes>
+      <footer className="site-footer">
+        <p>
+          State boundaries: <a href="https://github.com/datameet/maps">DataMeet India community</a>, licensed{' '}
+          <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> (simplified for the web).
+        </p>
+      </footer>
     </>
   )
 }
