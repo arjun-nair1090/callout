@@ -1,8 +1,11 @@
+# Local development database. It is published on 5434 by default, not
+# Postgres's usual 5432, so it doesn't clash with a Postgres already running
+# on the machine; the server's and seed command's dev defaults expect 5434.
 services:
   postgres:
     image: postgres:17
     ports:
-      - "${CALLOUT_PG_PORT:-5432}:5432"
+      - "${CALLOUT_PG_PORT:-5434}:5432"
     environment:
       POSTGRES_USER: callout
       POSTGRES_PASSWORD: callout

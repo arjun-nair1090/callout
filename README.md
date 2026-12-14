@@ -315,11 +315,12 @@ docs/     design spec and screenshots
 You need Go 1.27.4 or newer, Node 22.12 or newer (CI uses 24) and Docker. The commands use bash syntax, and
 each block starts from the repo root.
 
-**1. Postgres.** The dev compose file publishes Postgres on `CALLOUT_PG_PORT` (default 5432). The server's
-dev mode expects 5434:
+**1. Postgres.** The dev compose file publishes Postgres on port 5434, which the server's and seed
+command's dev defaults expect. It is not the usual 5432 so that it doesn't clash with a Postgres you may
+already run; set `CALLOUT_PG_PORT` to change it.
 
 ```sh
-CALLOUT_PG_PORT=5434 docker compose -f deploy/docker-compose.dev.yml up -d
+docker compose -f deploy/docker-compose.dev.yml up -d
 ```
 
 **2. The server.** `CALLOUT_DEV=1` gives dev defaults: the database at
