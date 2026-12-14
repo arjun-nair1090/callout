@@ -9,7 +9,7 @@ export const INDIA: LngLatBoundsLike = [
 ]
 
 const ATTRIBUTION =
-  '<a href="https://github.com/datameet/maps">DataMeet India community</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)'
+  '<a href="https://github.com/datameet/maps/tree/b3fbbde595310b397a55d718e0958ce249a4fa1f/States">DataMeet India community</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)'
 
 // fillColor builds the fill-color expression: each state's band colour, grey
 // for anything not listed.

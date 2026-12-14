@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import IndiaMap from '../components/IndiaMap'
 import StatePanel from '../components/StatePanel'
@@ -6,9 +6,11 @@ import { getMap } from '../lib/api'
 import type { ConnType, MapCell, MapWindow } from '../lib/api'
 import { BAND_COLORS, DATA_BANDS, METRIC_LABEL, METRIC_LEGEND, NODATA_LABEL, band, metricText } from '../lib/bands'
 import type { Band, Metric } from '../lib/bands'
+import { STATES } from '../lib/states'
 
 const METRICS: Metric[] = ['loss', 'ping', 'bloat']
 const NO_CELLS: MapCell[] = []
+const STATE_OPTIONS = [...STATES].sort((a, b) => a.localeCompare(b))
 
 type Loaded = { key: string; cells: MapCell[] } | { key: string; error: true }
 
@@ -37,6 +39,7 @@ export default function MapPage() {
   const [selected, setSelected] = useState<string | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
+  const stateSelect = useRef<HTMLSelectElement>(null)
 
   const key = `${timeWindow}|${conn}`
   useEffect(() => {
@@ -50,18 +53,17 @@ export default function MapPage() {
     return () => ctrl.abort()
   }, [key, timeWindow, conn])
 
-  // Keep showing the previous data while a new filter loads.
+  // Keep showing the previous data, marked as updating, while a new filter loads.
   const cells = loaded && 'cells' in loaded ? loaded.cells : NO_CELLS
   const failed = loaded?.key === key && 'error' in loaded
   const pending = loaded?.key !== key
+  const updating = pending && loaded !== null
 
   const isps = useMemo(() => {
     const names = new Set(cells.filter((c) => c.isp !== '').map((c) => c.isp))
     if (isp) names.add(isp)
     return [...names].sort((a, b) => a.localeCompare(b))
   }, [cells, isp])
-
-  const states = useMemo(() => [...new Set(cells.map((c) => c.state))].sort((a, b) => a.localeCompare(b)), [cells])
 
   // The cell that colours each state: its total, or the chosen ISP's cell.
   const shown = useMemo(() => {
@@ -77,6 +79,13 @@ export default function MapPage() {
   }, [shown, metric])
 
   const hoveredCell = hovered ? shown.get(hovered) : undefined
+  const filtered = conn !== '' || isp !== ''
+  const empty = !pending && !failed && (filtered ? shown.size === 0 : cells.length === 0)
+
+  function closePanel() {
+    setSelected(null)
+    stateSelect.current?.focus()
+  }
 
   return (
     <main className="page page-wide">
@@ -95,31 +104,36 @@ export default function MapPage() {
         </div>
         <div className="filters">
           <select aria-label="Time window" value={timeWindow} onChange={(e) => setTimeWindow(e.target.value as MapWindow)}>
-              <option value="24h">Last 24 hours</option>
-              <option value="7d">Last 7 days</option>
-            </select>
+            <option value="24h">Last 24 hours</option>
+            <option value="7d">Last 7 days</option>
+          </select>
           <select aria-label="Connection" value={conn} onChange={(e) => setConn(e.target.value as ConnType | '')}>
-              <option value="">All connections</option>
-              <option value="wifi">Wi-Fi</option>
-              <option value="cable">Cable</option>
-              <option value="mobile">Mobile data</option>
-            </select>
+            <option value="">All connections</option>
+            <option value="wifi">Wi-Fi</option>
+            <option value="cable">Cable</option>
+            <option value="mobile">Mobile data</option>
+          </select>
           <select aria-label="ISP" value={isp} onChange={(e) => setIsp(e.target.value)}>
-              <option value="">All ISPs</option>
-              {isps.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          <select aria-label="State" value={selected ?? ''} onChange={(e) => setSelected(e.target.value || null)}>
-              <option value="">Choose a state…</option>
-              {states.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
+            <option value="">All ISPs</option>
+            {isps.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <select
+            ref={stateSelect}
+            aria-label="State"
+            value={selected ?? ''}
+            onChange={(e) => setSelected(e.target.value || null)}
+          >
+            <option value="">Choose a state…</option>
+            {STATE_OPTIONS.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -128,16 +142,22 @@ export default function MapPage() {
           Couldn't load the map. Check your connection and try again.
         </p>
       )}
-      {!pending && !failed && cells.length === 0 && (
-        <p className="notice">
-          No tests yet. Be the first: <Link to="/">run a test</Link>.
-        </p>
-      )}
+      {empty &&
+        (filtered ? (
+          <p className="notice">No tests match these filters yet.</p>
+        ) : (
+          <p className="notice">
+            No tests yet. Be the first: <Link to="/">run a test</Link>.
+          </p>
+        ))}
+      <p className="map-status" role="status">
+        {updating ? 'Updating…' : ''}
+      </p>
 
       <div className="map-layout">
-        <div className="map-area">
+        <div className={updating ? 'map-area is-pending' : 'map-area'} aria-busy={updating}>
           <IndiaMap bands={bands} selected={selected} onSelect={setSelected} onHover={setHovered} />
-          <p className="map-readout" aria-live="polite">
+          <p className="map-readout">
             {hovered
               ? `${hovered}: ${hoveredCell ? metricText(metric, hoveredCell) : 'no tests'}`
               : 'Tap or click a state for ISPs and hours.'}
@@ -151,7 +171,8 @@ export default function MapPage() {
             metric={metric}
             window={timeWindow}
             conn={conn}
-            onClose={() => setSelected(null)}
+            pending={updating}
+            onClose={closePanel}
           />
         )}
       </div>

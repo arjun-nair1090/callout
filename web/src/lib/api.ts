@@ -33,6 +33,12 @@ async function errorMessage(res: Response): Promise<string> {
   return `Server error (${res.status}). Try again.`
 }
 
+async function getJSON<T>(url: string, f: typeof fetch, signal?: AbortSignal): Promise<T> {
+  const res = await f(url, { signal })
+  if (!res.ok) throw new ApiError(res.status, await errorMessage(res))
+  return (await res.json()) as T
+}
+
 // startTest sends the WebRTC offer and returns the server's answer. It throws
 // ApiError on an HTTP error and TypeError when the server can't be reached.
 export async function startTest(
@@ -96,15 +102,13 @@ export type TestResult = {
 
 // getTest fetches a stored result. It throws ApiError (status 404 when the
 // test doesn't exist) and TypeError when the server can't be reached.
-export async function getTest(
+export function getTest(
   id: string,
   apiBase: string = API_BASE,
   f: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<TestResult> {
-  const res = await f(`${apiBase}/api/tests/${encodeURIComponent(id)}`, { signal })
-  if (!res.ok) throw new ApiError(res.status, await errorMessage(res))
-  return (await res.json()) as TestResult
+  return getJSON(`${apiBase}/api/tests/${encodeURIComponent(id)}`, f, signal)
 }
 
 export type MapWindow = '24h' | '7d'
@@ -157,12 +161,6 @@ function mapParams(q: MapQuery, extra: Record<string, string> = {}): string {
   p.set('window', q.window)
   if (q.conn) p.set('conn', q.conn)
   return p.toString()
-}
-
-async function getJSON<T>(url: string, f: typeof fetch, signal?: AbortSignal): Promise<T> {
-  const res = await f(url, { signal })
-  if (!res.ok) throw new ApiError(res.status, await errorMessage(res))
-  return (await res.json()) as T
 }
 
 // getMap fetches the per state x ISP aggregates. It throws ApiError on an HTTP

@@ -47,6 +47,12 @@ describe('IndiaMap', () => {
     expect(m.setPaintProperty).toHaveBeenLastCalledWith('states-fill', 'fill-color', fillColor({ Goa: 'bad' }))
   })
 
+  it('removes the map on unmount', () => {
+    const { unmount } = render(<IndiaMap bands={{}} selected={null} onSelect={() => {}} />)
+    unmount()
+    expect(maps[0].remove).toHaveBeenCalled()
+  })
+
   it('reports clicked states', () => {
     const onSelect = vi.fn()
     render(<IndiaMap bands={{}} selected={null} onSelect={onSelect} />)

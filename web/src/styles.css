@@ -518,6 +518,24 @@ h1 {
   background: var(--bg);
 }
 
+.map-status {
+  min-height: 1.2em;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.is-pending {
+  opacity: 0.55;
+  transition: opacity 150ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-pending {
+    transition: none;
+  }
+}
+
 .map-readout {
   min-height: 1.5em;
   margin: 8px 0;

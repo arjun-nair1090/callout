@@ -28,6 +28,8 @@ const cells: MapCell[] = [
   cell('Maharashtra', 'Jio', { lossPct: 4 }),
   cell('Maharashtra', 'Airtel', { lossPct: 0.1 }),
   cell('Goa', '', { enough: false, lossPct: 0, medianMs: 0, jitterMs: 0, tests: 3 }),
+  cell('Kerala', '', { lossPct: 0.1 }),
+  cell('Kerala', 'Airtel', { lossPct: 0.1 }),
 ]
 
 function respond(c: MapCell[]) {
@@ -67,6 +69,38 @@ describe('MapPage', () => {
     renderPage()
     expect(await screen.findByText(/no tests yet/i)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /run a test/i })).toHaveAttribute('href', '/')
+    expect(screen.queryByText(/match these filters/i)).not.toBeInTheDocument()
+  })
+
+  it('says when the connection filter matches nothing', async () => {
+    respond(cells)
+    renderPage()
+    await screen.findByRole('option', { name: 'Jio' })
+    respond([])
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Connection' }), 'mobile')
+    expect(await screen.findByText('No tests match these filters yet.')).toBeInTheDocument()
+    expect(screen.queryByText(/no tests yet\. be the first/i)).not.toBeInTheDocument()
+  })
+
+  it('says when the chosen ISP has no tests in this window', async () => {
+    respond(cells)
+    renderPage()
+    await screen.findByRole('option', { name: 'Jio' })
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'ISP' }), 'Jio')
+    respond([cell('Kerala', '', {}), cell('Kerala', 'Airtel', {})])
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Time window' }), '7d')
+    expect(await screen.findByText('No tests match these filters yet.')).toBeInTheDocument()
+  })
+
+  it('marks old data as updating while a filter change loads', async () => {
+    respond(cells)
+    renderPage()
+    await screen.findByRole('option', { name: 'Jio' })
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'State' }), 'Maharashtra')
+    mocks.getMap.mockReturnValue(new Promise(() => {}))
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Time window' }), '7d')
+    expect(screen.getByRole('status')).toHaveTextContent(/updating/i)
+    expect(screen.getByRole('table', { name: /isps in maharashtra/i })).toHaveAttribute('aria-busy', 'true')
   })
 
   it('metric toggle changes legend', async () => {
@@ -90,9 +124,11 @@ describe('MapPage', () => {
     maps[0].fire('load')
     expect(colourOf('Maharashtra')).toBe(BAND_COLORS.clean)
     expect(colourOf('Goa')).toBe(BAND_COLORS.nodata)
+    expect(colourOf('Kerala')).toBe(BAND_COLORS.clean)
 
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'ISP' }), 'Jio')
     expect(colourOf('Maharashtra')).toBe(BAND_COLORS.severe)
+    expect(colourOf('Kerala')).toBe(BAND_COLORS.nodata)
   })
 
   it('refetches when the window or connection type changes', async () => {
@@ -104,13 +140,33 @@ describe('MapPage', () => {
     await waitFor(() => expect(mocks.getMap).toHaveBeenLastCalledWith({ window: '7d', conn: 'mobile' }, undefined, undefined, expect.any(AbortSignal)))
   })
 
-  it('opens the state panel for a chosen state', async () => {
+  it('opens the state panel for a chosen state and moves focus to it', async () => {
     respond(cells)
     renderPage()
     await screen.findByRole('option', { name: 'Jio' })
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'State' }), 'Maharashtra')
-    expect(screen.getByRole('heading', { name: 'Maharashtra' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Maharashtra' })).toHaveFocus()
     await waitFor(() => expect(mocks.getHeatmap).toHaveBeenCalledWith('Maharashtra', { window: '24h', conn: '' }, undefined, undefined, expect.any(AbortSignal)))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('heading', { name: 'Maharashtra' })).not.toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'State' })).toHaveFocus()
+  })
+
+  it('lists every state, including ones without tests', async () => {
+    respond(cells)
+    renderPage()
+    const select = screen.getByRole('combobox', { name: 'State' })
+    expect(within(select).getAllByRole('option')).toHaveLength(37)
+    await userEvent.selectOptions(select, 'Lakshadweep')
+    expect(screen.getByRole('heading', { name: 'Lakshadweep' })).toBeInTheDocument()
+    expect(select).toHaveValue('Lakshadweep')
+  })
+
+  it('does not announce hover readouts', async () => {
+    respond(cells)
+    renderPage()
+    expect(screen.getByText(/tap or click a state/i)).not.toHaveAttribute('aria-live')
   })
 
   it('reports a failed load', async () => {

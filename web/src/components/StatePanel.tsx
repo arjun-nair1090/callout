@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getHeatmap } from '../lib/api'
 import type { ConnType, HeatmapRow, MapCell, MapWindow } from '../lib/api'
 import { METRIC_LABEL } from '../lib/bands'
@@ -12,6 +12,7 @@ type Props = {
   metric: Metric
   window: MapWindow
   conn: ConnType | ''
+  pending?: boolean // newer map data is loading; these numbers may be stale
   onClose: () => void
 }
 
@@ -28,14 +29,21 @@ function Value({ ok, text }: { ok: boolean; text: string }) {
 }
 
 // StatePanel shows one state's ISPs and their hourly heatmap.
-export default function StatePanel({ state, cells, metric, window, conn, onClose }: Props) {
+export default function StatePanel({ state, cells, metric, window, conn, pending = false, onClose }: Props) {
   const key = `${state}|${window}|${conn}`
   const [heat, setHeat] = useState<Heat | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    heading.current?.focus()
+  }, [state])
 
   useEffect(() => {
     const ctrl = new AbortController()
     getHeatmap(state, { window, conn }, undefined, undefined, ctrl.signal).then(
-      (r) => setHeat({ key, rows: r.rows }),
+      (r) => {
+        if (!ctrl.signal.aborted) setHeat({ key, rows: r.rows })
+      },
       () => {
         if (!ctrl.signal.aborted) setHeat({ key, error: true })
       },
@@ -50,7 +58,9 @@ export default function StatePanel({ state, cells, metric, window, conn, onClose
   return (
     <section className="state-panel" aria-labelledby="state-panel-title">
       <div className="state-panel-head">
-        <h2 id="state-panel-title">{state}</h2>
+        <h2 id="state-panel-title" ref={heading} tabIndex={-1}>
+          {state}
+        </h2>
         <button type="button" className="link-button" onClick={onClose}>
           Close
         </button>
@@ -64,8 +74,8 @@ export default function StatePanel({ state, cells, metric, window, conn, onClose
             {total.testers === 1 ? 'person' : 'people'}
           </p>
           {isps.length > 0 && (
-            <div className="table-wrap">
-              <table className="isp-table">
+            <div className={pending ? 'table-wrap is-pending' : 'table-wrap'}>
+              <table className="isp-table" aria-label={`ISPs in ${state}`} aria-busy={pending}>
                 <thead>
                   <tr>
                     <th scope="col">ISP</th>

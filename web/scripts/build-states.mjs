@@ -52,9 +52,34 @@ async function download(dir) {
 async function simplify(dir) {
   const shp = path.join(dir, 'Admin2.shp').replaceAll('\\', '/')
   const out = await mapshaper.applyCommands(
-    `-i "${shp}" -simplify 1% keep-shapes -o states.json format=geojson precision=0.001`,
+    // keep-shapes protects only one ring per feature, so explode first to keep
+    // every island and enclave, then dissolve back to one feature per state.
+    `-i "${shp}" -explode -simplify 1% keep-shapes -dissolve ST_NM -o states.json format=geojson precision=0.001`,
   )
   return JSON.parse(out['states.json'])
+}
+
+// Small, scattered units that simplification has lost before: their extent
+// must survive, not just their name.
+const EXTENTS = {
+  Lakshadweep: (b) => b.maxLat >= 11.5, // northern atolls, not only Minicoy
+  Puducherry: (b) => b.minLon <= 75.55 && b.maxLon >= 82.3, // Mahe and Yanam enclaves
+}
+
+function bbox(geometry) {
+  const b = { minLon: Infinity, minLat: Infinity, maxLon: -Infinity, maxLat: -Infinity }
+  const polys = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates
+  for (const poly of polys) {
+    for (const ring of poly) {
+      for (const [lon, lat] of ring) {
+        b.minLon = Math.min(b.minLon, lon)
+        b.maxLon = Math.max(b.maxLon, lon)
+        b.minLat = Math.min(b.minLat, lat)
+        b.maxLat = Math.max(b.maxLat, lat)
+      }
+    }
+  }
+  return b
 }
 
 function canonicalise(fc) {
@@ -68,6 +93,10 @@ function canonicalise(fc) {
   for (const name of CANONICAL) {
     const n = features.filter((f) => f.properties.name === name).length
     if (n !== 1) problems.push(`${name}: ${n} features (want 1)`)
+  }
+  for (const [name, ok] of Object.entries(EXTENTS)) {
+    const f = features.find((x) => x.properties.name === name)
+    if (f && !ok(bbox(f.geometry))) problems.push(`${name}: extent ${JSON.stringify(bbox(f.geometry))} lost parts`)
   }
   features.sort((a, b) => a.properties.name.localeCompare(b.properties.name))
   return { features, problems }
@@ -84,7 +113,7 @@ async function main() {
     await download(dir)
     const { features, problems } = canonicalise(await simplify(dir))
     if (problems.length) {
-      throw new Error(`state names do not match the canonical list:\n  ${problems.join('\n  ')}`)
+      throw new Error(`states do not match the canonical list:\n  ${problems.join('\n  ')}`)
     }
     const json = serialise(features)
     const bytes = Buffer.byteLength(json)

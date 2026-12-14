@@ -60,6 +60,24 @@ describe('StatePanel', () => {
     expect(within(heat).getAllByRole('row', { name: /^Jio/ })).toHaveLength(1)
   })
 
+  it('ignores a heatmap that arrives after the state changed', async () => {
+    let resolveFirst: (v: unknown) => void = () => {}
+    mocks.getHeatmap.mockReturnValueOnce(new Promise((r) => (resolveFirst = r)))
+    mocks.getHeatmap.mockReturnValueOnce(new Promise(() => {}))
+    const { rerender } = render(<StatePanel state="Maharashtra" cells={cells} metric="loss" window="24h" conn="" onClose={() => {}} />)
+    rerender(<StatePanel state="Maharashtra" cells={cells} metric="loss" window="7d" conn="" onClose={() => {}} />)
+    resolveFirst({ state: 'Maharashtra', rows: [{ isp: 'Jio', hour: 1, tests: 9, enough: true, lossPct: 2, medianMs: 20, loadTests: 0, bloatEnough: false, bloatMs: 0 }] })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(screen.queryByRole('table', { name: /by hour/i })).not.toBeInTheDocument()
+    expect(screen.getByText(/loading/i)).toBeInTheDocument()
+  })
+
+  it('marks the ISP table busy while new filters load', async () => {
+    render(<StatePanel state="Maharashtra" cells={cells} metric="loss" window="24h" conn="" pending onClose={() => {}} />)
+    expect(screen.getByRole('table', { name: /isps in maharashtra/i })).toHaveAttribute('aria-busy', 'true')
+    await waitFor(() => expect(mocks.getHeatmap).toHaveBeenCalled())
+  })
+
   it('says when a state has no tests', async () => {
     render(<StatePanel state="Goa" cells={[]} metric="loss" window="24h" conn="" onClose={() => {}} />)
     expect(screen.getByText(/no tests from goa/i)).toBeInTheDocument()

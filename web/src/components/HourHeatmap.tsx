@@ -44,12 +44,11 @@ export default function HourHeatmap({ rows, metric }: { rows: HeatmapRow[]; metr
                 {HOURS.map((h) => {
                   const r = hours.get(h)
                   const b = r ? band(metric, r) : 'nodata'
+                  const text = `${hourLabel(h)} IST: ${r ? metricText(metric, r) : 'no tests'}`
                   return (
-                    <td
-                      key={h}
-                      style={{ backgroundColor: BAND_COLORS[b] }}
-                      title={`${isp}, ${hourLabel(h)} IST: ${r ? metricText(metric, r) : 'no tests'}`}
-                    />
+                    <td key={h} style={{ backgroundColor: BAND_COLORS[b] }} title={`${isp}, ${text}`}>
+                      <span className="sr-only">{text}</span>
+                    </td>
                   )
                 })}
               </tr>

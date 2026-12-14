@@ -27,6 +27,9 @@ describe('HourHeatmap', () => {
     expect(cells[21]).toHaveStyle({ backgroundColor: BAND_COLORS.severe })
     expect(cells[9]).toHaveStyle({ backgroundColor: BAND_COLORS.nodata })
     expect(cells[0]).toHaveStyle({ backgroundColor: BAND_COLORS.nodata })
+    expect(cells[21]).toHaveTextContent('21:00 IST: 4.0% loss')
+    expect(cells[9]).toHaveTextContent('09:00 IST: not enough data')
+    expect(cells[0]).toHaveTextContent('00:00 IST: no tests')
 
     rerender(<HourHeatmap rows={rows} metric="ping" />)
     const after = within(screen.getByRole('row', { name: /^Jio/ })).getAllByRole('cell')
