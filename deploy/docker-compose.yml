@@ -1,0 +1,70 @@
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: callout
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: callout
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U callout -d callout"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  geoipupdate:
+    image: maxmindinc/geoipupdate
+    restart: unless-stopped
+    environment:
+      GEOIPUPDATE_ACCOUNT_ID: ${GEOIPUPDATE_ACCOUNT_ID:?set GEOIPUPDATE_ACCOUNT_ID in deploy/.env}
+      GEOIPUPDATE_LICENSE_KEY: ${GEOIPUPDATE_LICENSE_KEY:?set GEOIPUPDATE_LICENSE_KEY in deploy/.env}
+      GEOIPUPDATE_EDITION_IDS: GeoLite2-ASN GeoLite2-City
+      GEOIPUPDATE_FREQUENCY: "168"
+    volumes:
+      - geoip:/usr/share/GeoIP
+
+  server:
+    build: ../server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "50000:50000/udp"
+    environment:
+      CALLOUT_ADDR: ":8080"
+      CALLOUT_UDP_PORT: "50000"
+      CALLOUT_DATABASE_URL: postgres://callout:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/callout?sslmode=disable
+      CALLOUT_PUBLIC_IP: ${CALLOUT_PUBLIC_IP:?set CALLOUT_PUBLIC_IP in deploy/.env}
+      CALLOUT_ALLOWED_ORIGIN: ${CALLOUT_ALLOWED_ORIGIN:?set CALLOUT_ALLOWED_ORIGIN in deploy/.env}
+      CALLOUT_MAX_LOAD_SESSIONS: ${CALLOUT_MAX_LOAD_SESSIONS:-2}
+      CALLOUT_EGRESS_CAP_GB: ${CALLOUT_EGRESS_CAP_GB:-8000}
+      # Caddy overwrites any client-sent X-Forwarded-For with the real client
+      # address, so the server can trust the header.
+      CALLOUT_TRUST_PROXY: "1"
+      CALLOUT_GEOIP_DIR: /geoip
+    volumes:
+      - geoip:/geoip:ro
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  geoip:
+  caddy_data:
+  caddy_config:

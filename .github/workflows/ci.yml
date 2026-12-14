@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: callout
+          POSTGRES_PASSWORD: callout
+          POSTGRES_DB: callout
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U callout -d callout"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      CALLOUT_TEST_DATABASE_URL: postgres://callout:callout@localhost:5432/callout?sslmode=disable
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  web:
+    runs-on: ubuntu-latest
+    env:
+      VITE_SITE_URL: https://example.pages.dev
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build

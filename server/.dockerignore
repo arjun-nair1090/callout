@@ -1,0 +1,5 @@
+**/*.mmdb
+**/*_test.go
+**/testdata
+Dockerfile
+.dockerignore

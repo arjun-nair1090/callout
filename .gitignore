@@ -4,3 +4,4 @@ coverage/
 .env
 *.mmdb
 !server/internal/geo/testdata/*.mmdb
+deploy/.env
