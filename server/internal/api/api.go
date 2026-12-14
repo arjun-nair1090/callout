@@ -63,6 +63,8 @@ const (
 	maxStartBody = 64 << 10
 	// bgTimeout bounds store writes made after the request has gone.
 	bgTimeout = 10 * time.Second
+	// peerWindow is how far back before a test its peers are taken from.
+	peerWindow = 24 * time.Hour
 )
 
 // Client-facing error messages.
@@ -175,7 +177,7 @@ func (h *handler) start(w http.ResponseWriter, r *http.Request) {
 	}
 	loc := h.d.Geo.Lookup(ip)
 	if loc.ISP == "" {
-		loc.ISP = "Unknown ISP"
+		loc.ISP = store.UnknownISP
 	}
 
 	run := &testRun{h: h, connType: req.ConnType, loc: loc, tester: tester}
@@ -423,7 +425,10 @@ func (h *handler) getTest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, msgInternal)
 		return
 	}
-	peer, err := h.d.Store.Peers(ctx, store.Filter{Since: h.d.Now().Add(-24 * time.Hour)}, t.State, t.ISP, t.ID)
+	// Peers are the 24 h before the test, within its connection class, so a
+	// shared result keeps the same comparison whenever it is opened.
+	pf := store.Filter{Since: t.CreatedAt.Add(-peerWindow), Until: t.CreatedAt, ConnType: store.ConnClass(t.ConnType)}
+	peer, err := h.d.Store.Peers(ctx, pf, t.State, t.ISP, t.ID)
 	if err != nil {
 		slog.Error("api: reading peers failed", "err", err)
 		writeError(w, http.StatusInternalServerError, msgInternal)

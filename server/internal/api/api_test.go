@@ -945,7 +945,7 @@ func TestGetTestShape(t *testing.T) {
 		t.Errorf("verdict = %v", v)
 	}
 	e.store.locked(func() {
-		if e.store.peerFilter != (store.Filter{Since: now.Add(-24 * time.Hour)}) {
+		if e.store.peerFilter != (store.Filter{Since: created.Add(-24 * time.Hour), Until: created, ConnType: store.ConnFixed}) {
 			t.Errorf("peer filter = %+v", e.store.peerFilter)
 		}
 		if !slices.Equal(e.store.peerArgs, []string{"", "Jio", "noState"}) {
@@ -971,6 +971,32 @@ func TestGetTestShape(t *testing.T) {
 	}
 	if v, _ := m["verdict"].(map[string]any); v["kind"] != "bloat" {
 		t.Errorf("verdict = %v", v)
+	}
+}
+
+// Peers are anchored to the test's own time and compared within its
+// connection class, so a shared link shows the same comparison whenever it
+// is opened.
+func TestGetTestPeersAnchoredToTest(t *testing.T) {
+	created := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	var now atomic.Value
+	now.Store(created.Add(time.Minute))
+	e := newEnv(t, func(d *Deps) { d.Now = func() time.Time { return now.Load().(time.Time) } })
+	e.store.locked(func() {
+		e.store.tests["mob"] = store.Test{ID: "mob", CreatedAt: created, ConnType: "mobile", Country: "IN",
+			State: "Delhi", ISP: "Airtel", Summary: idle}
+	})
+	want := store.Filter{Since: created.Add(-24 * time.Hour), Until: created, ConnType: "mobile"}
+	for _, viewed := range []time.Time{created.Add(time.Minute), created.Add(30 * 24 * time.Hour)} {
+		now.Store(viewed)
+		if res, _ := e.get(t, "/api/tests/mob"); res.StatusCode != 200 {
+			t.Fatalf("status %d", res.StatusCode)
+		}
+		e.store.locked(func() {
+			if e.store.peerFilter != want {
+				t.Errorf("viewed at %v: peer filter = %+v, want %+v", viewed, e.store.peerFilter, want)
+			}
+		})
 	}
 }
 

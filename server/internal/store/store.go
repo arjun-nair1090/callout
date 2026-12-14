@@ -42,9 +42,40 @@ type Test struct {
 	LoadSkip                                          string // "" (ran) | "off" | "busy" | "budget" | "disabled"
 }
 
+// UnknownISP is the ISP name stored when the ASN lookup finds nothing. Such
+// tests count towards state totals but form no ISP cell or peer group.
+const UnknownISP = "Unknown ISP"
+
+// HasPeerGroup reports whether tests on isp can be compared with each other.
+func HasPeerGroup(isp string) bool { return isp != "" && isp != UnknownISP }
+
+// ConnFixed is the Filter.ConnType that matches fixed lines: Wi-Fi and cable.
+const ConnFixed = "fixed"
+
+// ConnClass is the connection class a test is compared within: "mobile",
+// or ConnFixed for Wi-Fi and cable. Mobile data and home broadband on the
+// same ISP (Jio 4G and JioFiber share an ASN) behave too differently to
+// compare.
+func ConnClass(connType string) string {
+	if connType == "mobile" {
+		return "mobile"
+	}
+	return ConnFixed
+}
+
 type Filter struct {
 	Since    time.Time
-	ConnType string // "" = all
+	Until    time.Time // inclusive; zero = no upper bound
+	ConnType string    // "" = all, "wifi" | "cable" | "mobile", or ConnFixed
+}
+
+// args are the values for aggWhere's $1-$3.
+func (f Filter) args(extra ...any) []any {
+	var until any
+	if !f.Until.IsZero() {
+		until = f.Until
+	}
+	return append([]any{f.Since, until, f.ConnType}, extra...)
 }
 
 type Agg struct {
@@ -242,8 +273,11 @@ const aggColumns = `count(*),
 	count(DISTINCT ((created_at AT TIME ZONE 'Asia/Kolkata')::date, tester_id)) FILTER (WHERE has_load),
 	coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY load_bloat_ms) FILTER (WHERE has_load), 0)`
 
-// aggWhere is the common predicate; $1 = since, $2 = conn type ("" = all).
-const aggWhere = `country = 'IN' AND state <> '' AND created_at >= $1 AND ($2 = '' OR conn_type = $2)`
+// aggWhere is the common predicate; $1 = since, $2 = until (NULL = no upper
+// bound), $3 = conn type or class ("" = all). Further parameters start at $4.
+const aggWhere = `country = 'IN' AND state <> '' AND created_at >= $1
+	AND ($2::timestamptz IS NULL OR created_at <= $2)
+	AND ($3 = '' OR conn_type = $3 OR ($3 = '` + ConnFixed + `' AND conn_type IN ('wifi', 'cable')))`
 
 func scanAgg(row pgx.Row, dest ...any) (Agg, error) {
 	var a Agg
@@ -269,12 +303,13 @@ func (a *Agg) finish() {
 }
 
 // MapCells returns per state x ISP aggregates plus a per-state total (ISP "").
+// Tests without a known ISP count only towards the state total.
 func (s *Store) MapCells(ctx context.Context, f Filter) ([]Cell, error) {
 	rows, err := s.pool.Query(ctx, `SELECT state, isp, GROUPING(isp) AS total, `+aggColumns+`
 		FROM tests WHERE `+aggWhere+`
 		GROUP BY GROUPING SETS ((state, isp), (state))
-		HAVING GROUPING(isp) = 1 OR isp <> ''
-		ORDER BY state, GROUPING(isp) DESC, isp`, f.Since, f.ConnType)
+		HAVING GROUPING(isp) = 1 OR (isp <> '' AND isp <> $4)
+		ORDER BY state, GROUPING(isp) DESC, isp`, f.args(UnknownISP)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: map cells: %w", err)
 	}
@@ -297,25 +332,27 @@ func (s *Store) MapCells(ctx context.Context, f Filter) ([]Cell, error) {
 	return out, rows.Err()
 }
 
-// Peers aggregates the other tests from the same state and ISP.
+// Peers aggregates the other tests from the same state and ISP that match f.
+// An unknown ISP has no peer group: the result is the zero Agg.
 func (s *Store) Peers(ctx context.Context, f Filter, state, isp, excludeID string) (Agg, error) {
-	if isp == "" {
-		return Agg{}, nil // unknown ISP has no peer group
+	if !HasPeerGroup(isp) {
+		return Agg{}, nil
 	}
 	a, err := scanAgg(s.pool.QueryRow(ctx, `SELECT `+aggColumns+`
-		FROM tests WHERE `+aggWhere+` AND state = $3 AND isp = $4 AND id <> $5`,
-		f.Since, f.ConnType, state, isp, excludeID))
+		FROM tests WHERE `+aggWhere+` AND state = $4 AND isp = $5 AND id <> $6`,
+		f.args(state, isp, excludeID)...))
 	if err != nil {
 		return Agg{}, fmt.Errorf("store: peers: %w", err)
 	}
 	return a, nil
 }
 
-// Heatmap aggregates a state by ISP and IST hour of day.
+// Heatmap aggregates a state by ISP and IST hour of day, leaving out tests
+// without a known ISP.
 func (s *Store) Heatmap(ctx context.Context, f Filter, state string) ([]HourCell, error) {
 	rows, err := s.pool.Query(ctx, `SELECT isp, extract(hour FROM created_at AT TIME ZONE 'Asia/Kolkata')::int, `+aggColumns+`
-		FROM tests WHERE `+aggWhere+` AND state = $3 AND isp <> ''
-		GROUP BY isp, 2 ORDER BY isp, 2`, f.Since, f.ConnType, state)
+		FROM tests WHERE `+aggWhere+` AND state = $4 AND isp <> '' AND isp <> $5
+		GROUP BY isp, 2 ORDER BY isp, 2`, f.args(state, UnknownISP)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: heatmap: %w", err)
 	}

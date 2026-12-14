@@ -391,3 +391,94 @@ func TestHasLoadRequiresAllLoadColumns(t *testing.T) {
 		t.Fatal("expected check violation")
 	}
 }
+
+func TestFilterConnClassFixed(t *testing.T) {
+	s := openTestStore(t)
+	for _, c := range []string{"wifi", "cable", "mobile"} {
+		tt := mk("t-"+c, 1)
+		tt.ConnType = c
+		insertAt(t, s, tt, ago(time.Hour))
+	}
+	if c := cellOf(t, s, Filter{Since: ago(24 * time.Hour), ConnType: ConnFixed}); c.Tests != 2 {
+		t.Fatalf("fixed: %+v", c)
+	}
+	if c := cellOf(t, s, Filter{Since: ago(24 * time.Hour), ConnType: "mobile"}); c.Tests != 1 {
+		t.Fatalf("mobile: %+v", c)
+	}
+}
+
+func TestConnClass(t *testing.T) {
+	for in, want := range map[string]string{"wifi": ConnFixed, "cable": ConnFixed, "mobile": "mobile"} {
+		if got := ConnClass(in); got != want {
+			t.Errorf("ConnClass(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestPeersWithinConnClass(t *testing.T) {
+	s := openTestStore(t)
+	// Five mobile tests with heavy loss, five fixed-line tests (Wi-Fi and
+	// cable) without: each class only sees its own.
+	for i := 0; i < 5; i++ {
+		m := mk(fmt.Sprintf("m%d", i), 4)
+		m.ConnType = "mobile"
+		insertAt(t, s, m, ago(time.Hour))
+		f := mk(fmt.Sprintf("f%d", i), 0)
+		if i%2 == 1 {
+			f.ConnType = "cable"
+		}
+		insertAt(t, s, f, ago(time.Hour))
+	}
+	since := ago(24 * time.Hour)
+	mob, err := s.Peers(context.Background(), Filter{Since: since, ConnType: ConnClass("mobile")}, "Karnataka", "Jio", "x")
+	if err != nil || mob.Tests != 5 || mob.LossPct != 4 {
+		t.Fatalf("mobile peers: %+v %v", mob, err)
+	}
+	fixed, err := s.Peers(context.Background(), Filter{Since: since, ConnType: ConnClass("wifi")}, "Karnataka", "Jio", "x")
+	if err != nil || fixed.Tests != 5 || fixed.LossPct != 0 {
+		t.Fatalf("fixed peers: %+v %v", fixed, err)
+	}
+}
+
+func TestPeersUntil(t *testing.T) {
+	s := openTestStore(t)
+	at := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	for i := 0; i < 5; i++ {
+		insertAt(t, s, mk(fmt.Sprintf("b%d", i), 1), at.Add(-time.Duration(i+1)*time.Hour))
+	}
+	insertAt(t, s, mk("edge", 1), at)                   // counted: Until is inclusive
+	insertAt(t, s, mk("later", 1), at.Add(time.Minute)) // after the test: never counted
+	insertAt(t, s, mk("old", 1), at.Add(-25*time.Hour)) // before the window
+	a, err := s.Peers(context.Background(), Filter{Since: at.Add(-24 * time.Hour), Until: at}, "Karnataka", "Jio", "x")
+	if err != nil || a.Tests != 6 {
+		t.Fatalf("got %+v %v, want 6 tests", a, err)
+	}
+}
+
+func TestUnknownISPHasNoPeerGroupOrISPCell(t *testing.T) {
+	s := openTestStore(t)
+	for i := 0; i < 5; i++ {
+		tt := mk(fmt.Sprintf("t%d", i%3), 1)
+		tt.ISP = UnknownISP
+		insertAt(t, s, tt, ago(time.Hour))
+	}
+	f := Filter{Since: ago(24 * time.Hour)}
+	cells, err := s.MapCells(context.Background(), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cells) != 1 || cells[0].ISP != "" || cells[0].Tests != 5 || !cells[0].Enough {
+		t.Fatalf("want only the state total, got %+v", cells)
+	}
+	hs, err := s.Heatmap(context.Background(), f, "Karnataka")
+	if err != nil || len(hs) != 0 {
+		t.Fatalf("heatmap: %+v %v", hs, err)
+	}
+	a, err := s.Peers(context.Background(), f, "Karnataka", UnknownISP, "x")
+	if err != nil || a.Tests != 0 || a.Enough {
+		t.Fatalf("peers: %+v %v", a, err)
+	}
+	if HasPeerGroup(UnknownISP) || HasPeerGroup("") || !HasPeerGroup("Jio") {
+		t.Error("HasPeerGroup")
+	}
+}
