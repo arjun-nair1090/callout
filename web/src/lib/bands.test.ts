@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { BAND_COLORS, BAND_TEXT, BAND_WORD, METRIC_LEGEND, band, bandOf, bandVar, bandWord, gradeBand, metricText } from './bands'
 import palette from './bandPalette.json'
+import { formatMs, formatPct } from './format'
 import type { Band, Metric } from './bands'
 
 const ok = { enough: true, lossPct: 0, medianMs: 0, bloatEnough: true, bloatMs: 0 }
@@ -12,7 +13,7 @@ function bandsFor(metric: Metric, field: 'lossPct' | 'medianMs' | 'bloatMs', val
 
 describe('band', () => {
   it('bands packet loss at 0.5 / 1 / 3 %', () => {
-    expect(bandsFor('loss', 'lossPct', [0, 0.49, 0.5, 0.99, 1, 2.99, 3, 40])).toEqual([
+    expect(bandsFor('loss', 'lossPct', [0, 0.44, 0.5, 0.94, 1, 2.94, 3, 40])).toEqual([
       'clean', 'clean', 'minor', 'minor', 'bad', 'bad', 'severe', 'severe',
     ])
   })
@@ -69,6 +70,40 @@ describe('bandOf', () => {
     expect([0.2, 0.7, 2, 5].map((v) => bandOf('loss', v))).toEqual(['clean', 'minor', 'bad', 'severe'])
     expect([12, 45, 80, 140].map((v) => bandOf('ping', v))).toEqual(['clean', 'minor', 'bad', 'severe'])
     expect([10, 45, 150, 300].map((v) => bandOf('bloat', v))).toEqual(['clean', 'minor', 'bad', 'severe'])
+  })
+})
+
+describe('bands follow the number shown', () => {
+  it('bands ping as displayed: 29.6 ms reads "30 ms", so it is OK, not Fast', () => {
+    expect(formatMs(29.6)).toBe('30 ms')
+    expect(bandOf('ping', 29.6)).toBe('minor')
+    expect(bandOf('ping', 29.4)).toBe('clean')
+    expect(band('ping', { ...ok, medianMs: 59.5 })).toBe('bad')
+  })
+
+  it('bands loss as displayed, to one decimal', () => {
+    expect(formatPct(0.49)).toBe('0.5%')
+    expect(bandOf('loss', 0.49)).toBe('minor')
+    expect(bandOf('loss', 0.44)).toBe('clean')
+    expect(bandOf('loss', 2.96)).toBe('severe')
+  })
+
+  it('bands lag under load rounded down, as displayed', () => {
+    expect(bandOf('bloat', 29.9)).toBe('clean')
+    expect(bandOf('bloat', 30)).toBe('minor')
+  })
+
+  it('never shows a number in one band with the word of another', () => {
+    const cases: [Metric, (v: number) => string, number[]][] = [
+      ['ping', formatMs, [29.5, 29.6, 59.5, 99.5, 99.4]],
+      ['loss', formatPct, [0.45, 0.46, 0.95, 2.95, 0.449]],
+    ]
+    for (const [m, fmt, values] of cases) {
+      for (const v of values) {
+        const shown = parseFloat(fmt(v))
+        expect(bandOf(m, v), `${m} ${v} shown as ${fmt(v)}`).toBe(bandOf(m, shown))
+      }
+    }
   })
 })
 

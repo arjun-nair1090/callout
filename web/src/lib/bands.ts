@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react'
 import palette from './bandPalette.json'
-import { formatBloat, formatMs, formatPct } from './format'
+import { formatBloat, formatMs, formatPct, shownBloat, shownMs, shownPct } from './format'
 
 export type Metric = 'loss' | 'ping' | 'bloat'
 
@@ -22,9 +22,13 @@ export function band(metric: Metric, a: Agg): Band {
   return bandOf(metric, metric === 'loss' ? a.lossPct : metric === 'ping' ? a.medianMs : a.bloatMs)
 }
 
-// bandOf classifies a single measured value, e.g. one test's loss.
-export function bandOf(metric: Metric, v: number): Exclude<Band, 'nodata'> {
+const SHOWN: Record<Metric, (v: number) => number> = { loss: shownPct, ping: shownMs, bloat: shownBloat }
+
+// bandOf classifies a single measured value, e.g. one test's loss. It bands
+// the value as displayed, so the number, its colour and its word agree.
+export function bandOf(metric: Metric, value: number): Exclude<Band, 'nodata'> {
   const [clean, minor, bad] = LIMITS[metric]
+  const v = SHOWN[metric](value)
   if (v < clean) return 'clean'
   if (v < minor) return 'minor'
   if (v < bad) return 'bad'

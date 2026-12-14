@@ -1,13 +1,28 @@
 import type { ConnType } from './api'
 
-export function formatMs(n: number): string {
-  return `${Math.round(n)} ms`
+// The values as displayed. Bands are taken from these, so a number never
+// shows in one band with the colour and word of the next (29.6 ms reads
+// "30 ms", so it is banded as 30).
+export function shownMs(n: number): number {
+  return Math.round(n)
 }
 
-// formatBloat shows lag added under load rounded down, so it never reads as
-// the next grade up (4.7 ms is A+, shown as +4 ms, not +5).
+// Lag added under load is rounded down, so it never reads as the next grade
+// up (4.7 ms is A+, shown as +4 ms, not +5).
+export function shownBloat(n: number): number {
+  return Math.floor(Math.max(0, n))
+}
+
+export function shownPct(n: number): number {
+  return Number(n.toFixed(1))
+}
+
+export function formatMs(n: number): string {
+  return `${shownMs(n)} ms`
+}
+
 export function formatBloat(n: number): string {
-  return `+${Math.floor(Math.max(0, n))} ms`
+  return `+${shownBloat(n)} ms`
 }
 
 export function formatPct(n: number): string {
