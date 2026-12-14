@@ -113,7 +113,7 @@ Do this before the server starts: the server needs the site's URL, and the site 
    - **Build output directory**: `dist`
    - **Root directory (advanced)**: `web`
 3. **Environment variables (Production)**:
-   - `VITE_API_BASE` = `https://<sub>.duckdns.org`
+   - `VITE_API_BASE` = `https://<sub>.duckdns.org`. The production build fails without it.
    - `VITE_SITE_URL` = `https://<project>.pages.dev`. The production build fails without it. Use the
      exact URL Cloudflare assigns (it can have a suffix, such as `<project>-ab1.pages.dev`; it is
      shown on the project page, and you can also type your project name first and check it). If it

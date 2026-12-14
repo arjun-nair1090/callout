@@ -340,7 +340,7 @@ cd server
 CALLOUT_DEV=1 go run ./cmd/seed -n 500
 ```
 
-**4. The site.** It calls the API at `http://localhost:8080` unless `VITE_API_BASE` is set.
+**4. The site.** In development it calls the API at `http://localhost:8080` unless `VITE_API_BASE` is set.
 
 ```sh
 cd web
@@ -365,7 +365,7 @@ measured.
 cd web
 npm test
 npm run lint
-VITE_SITE_URL=https://example.pages.dev npm run build   # production builds require VITE_SITE_URL
+VITE_SITE_URL=https://example.pages.dev VITE_API_BASE=https://api.example.org npm run build   # production builds require both
 ```
 
 ## Deploy
@@ -381,8 +381,8 @@ VITE_SITE_URL=https://example.pages.dev npm run build   # production builds requ
   `CALLOUT_EGRESS_CAP_GB`.
 - The site deploys to **Cloudflare Pages** from `web/`, with the build command `npm run build` and the output
   directory `dist`. You must set **`VITE_API_BASE`** (the `https://<sub>.duckdns.org` API address) and
-  **`VITE_SITE_URL`** (the site's own `https://<project>.pages.dev` address; the production build fails
-  without it) in the Pages environment variables, plus `NODE_VERSION=24`.
+  **`VITE_SITE_URL`** (the site's own `https://<project>.pages.dev` address) in the Pages environment
+  variables; the production build fails without either. Also set `NODE_VERSION=24`.
 
 ## Credits and licences
 

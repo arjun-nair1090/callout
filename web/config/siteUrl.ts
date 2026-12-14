@@ -14,14 +14,20 @@ export function resolveSiteUrl(command: 'build' | 'serve', mode: string, value: 
     }
     return DEV_SITE_URL
   }
+  return absoluteUrl('VITE_SITE_URL', v)
+}
+
+// absoluteUrl checks that v (already trimmed) is an absolute http(s) URL and
+// returns it without a trailing slash; name is the variable it came from.
+export function absoluteUrl(name: string, v: string): string {
   let url: URL
   try {
     url = new URL(v)
   } catch {
-    throw new Error(`VITE_SITE_URL must be an absolute http(s) URL, got ${JSON.stringify(v)}.`)
+    throw new Error(`${name} must be an absolute http(s) URL, got ${JSON.stringify(v)}.`)
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    throw new Error(`VITE_SITE_URL must be an absolute http(s) URL, got ${JSON.stringify(v)}.`)
+    throw new Error(`${name} must be an absolute http(s) URL, got ${JSON.stringify(v)}.`)
   }
   return v.replace(/\/+$/, '')
 }
