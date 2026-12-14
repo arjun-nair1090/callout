@@ -509,6 +509,52 @@ func TestFailedStartsDontUseQuota(t *testing.T) {
 	}
 }
 
+// Only a busy server refunds the tester's quota; bad offers and server
+// errors count as tests, so they can't be repeated without limit.
+func TestOnlyBusyRefundsQuota(t *testing.T) {
+	for _, err := range []error{rtc.ErrBadOffer, errors.New("pion failure")} {
+		e := newEnv(t, nil)
+		e.rtc.setErr(err)
+		body := `{"sdp":"offer","connType":"wifi","load":false}`
+		for i := range 10 {
+			if code, _, _ := e.start(t, body, nil); code == 429 || code == 200 {
+				t.Fatalf("%v: start %d: status %d", err, i+1, code)
+			}
+		}
+		e.rtc.setErr(nil)
+		if code, _, _ := e.start(t, body, nil); code != 429 {
+			t.Errorf("%v: 11th start status %d, want 429", err, code)
+		}
+	}
+}
+
+// With the database unreachable a test could never be saved, so the start
+// fails at once instead of after a full test.
+func TestStartFailsFastWhenStoreDown(t *testing.T) {
+	e := newEnv(t, nil)
+	e.store.locked(func() { e.store.egressErr = errors.New("db down") })
+	for _, withLoad := range []bool{false, true} {
+		body, _ := json.Marshal(map[string]any{"sdp": "offer", "connType": "wifi", "load": withLoad})
+		code, sr, m := e.start(t, string(body), nil)
+		if code != 503 || sr.Error != "Callout is having trouble saving results. Try again in a few minutes." || len(m) != 1 {
+			t.Errorf("load %v: status %d body %v", withLoad, code, m)
+		}
+	}
+	if n := e.rtc.calls(); n != 0 {
+		t.Errorf("Start called %d times", n)
+	}
+	if n := e.deps.Loads.Len(); n != 0 {
+		t.Errorf("%d load tokens issued", n)
+	}
+	// The failed starts used none of the quota.
+	e.store.locked(func() { e.store.egressErr = nil })
+	for i := range 10 {
+		if code, sr, _ := e.start(t, `{"sdp":"offer","connType":"wifi","load":false}`, nil); code != 200 {
+			t.Fatalf("start %d after recovery: status %d (%s)", i+1, code, sr.Error)
+		}
+	}
+}
+
 func TestStartBusy(t *testing.T) {
 	e := newEnv(t, nil)
 	e.rtc.setErr(rtc.ErrBusy)
@@ -590,7 +636,12 @@ func TestLoadBudget(t *testing.T) {
 }
 
 func TestLoadBelowBudgetRuns(t *testing.T) {
-	e := newEnv(t, func(d *Deps) { d.EgressCapBytes = 1000 })
+	// The last second of the month: the whole cap is available.
+	end := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	e := newEnv(t, func(d *Deps) {
+		d.EgressCapBytes = 1000
+		d.Now = func() time.Time { return end }
+	})
 	e.store.locked(func() { e.store.egress = 999 })
 	sr := e.startOK(t, "wifi", true)
 	if sr.LoadToken == "" || sr.LoadSkip != "" {
@@ -598,6 +649,41 @@ func TestLoadBelowBudgetRuns(t *testing.T) {
 	}
 	if !e.rtc.last(t).Load {
 		t.Error("StartOpts.Load = false")
+	}
+}
+
+// The busy-line budget is paced over the UTC month: the share used may not
+// run ahead of the share of the month gone, plus a 5% burst.
+func TestLoadPacedOverMonth(t *testing.T) {
+	const capBytes = 1_000_000
+	cases := []struct {
+		name string
+		now  time.Time
+		used int64
+		want string
+	}{
+		{"start of month, inside the burst", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), 49_999, ""},
+		{"start of month, burst used", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), 50_000, "budget"},
+		{"mid-month, inside the paced share", time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC), 549_999, ""},
+		{"mid-month, paced share used", time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC), 550_000, "budget"},
+		{"30-day month, mid-month", time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC), 549_999, ""},
+		{"30-day month, mid-month used", time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC), 550_000, "budget"},
+		{"end of month, below the cap", time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC), 999_999, ""},
+		{"end of month, cap reached", time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC), 1_000_000, "budget"},
+		{"IST evening of the 1st is still the UTC 1st", time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC), 50_000, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, func(d *Deps) {
+				d.EgressCapBytes = capBytes
+				d.Now = func() time.Time { return c.now }
+			})
+			e.store.locked(func() { e.store.egress = c.used })
+			sr := e.startOK(t, "wifi", true)
+			if sr.LoadSkip != c.want || (sr.LoadToken != "") != (c.want == "") {
+				t.Errorf("used %d at %v: loadSkip %q token %q, want loadSkip %q", c.used, c.now, sr.LoadSkip, sr.LoadToken, c.want)
+			}
+		})
 	}
 }
 
@@ -1235,11 +1321,11 @@ func TestNoIPInLogs(t *testing.T) {
 	hdr := map[string]string{"X-Forwarded-For": ip}
 	e := newEnv(t, func(d *Deps) { d.TrustProxy = true })
 
-	// The egress check fails: logged, and the busy-line is skipped.
+	// The store check fails: logged, and the start is refused.
 	e.store.locked(func() { e.store.egressErr = errors.New("db down") })
 	code, sr, _ := e.start(t, `{"sdp":"offer","connType":"wifi","load":true}`, hdr)
-	if code != 200 || sr.LoadSkip != "budget" {
-		t.Errorf("egress error: status %d loadSkip %q", code, sr.LoadSkip)
+	if code != 503 {
+		t.Errorf("store down: status %d (%s)", code, sr.Error)
 	}
 
 	// A full run where storing the egress and the test both fail.

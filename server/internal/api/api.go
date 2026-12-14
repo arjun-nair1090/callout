@@ -65,6 +65,13 @@ const (
 	bgTimeout = 10 * time.Second
 	// peerWindow is how far back before a test its peers are taken from.
 	peerWindow = 24 * time.Hour
+	// storeCheckTimeout bounds the store check at test start.
+	storeCheckTimeout = 3 * time.Second
+	// egressBurstPercent is the share of the monthly egress cap the busy-line
+	// may use ahead of the month's pace: at any moment the month's egress may
+	// reach cap x (fraction of the UTC month gone) + 5% of cap. Without
+	// pacing a burst of popularity could spend the month's budget in a day.
+	egressBurstPercent = 5
 )
 
 // Client-facing error messages.
@@ -73,6 +80,7 @@ const (
 	msgBadConnType = "Connection type must be wifi, cable or mobile"
 	msgRateLimited = "Too many tests from your network. Try again in an hour."
 	msgBusy        = "Callout is busy right now. Try again in a minute."
+	msgStoreDown   = "Callout is having trouble saving results. Try again in a few minutes."
 	msgBadOffer    = "Invalid connection offer"
 	msgInternal    = "Something went wrong. Try again."
 	msgNotFound    = "Test not found"
@@ -170,6 +178,17 @@ func (h *handler) start(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msgBadRequest)
 		return
 	}
+	// Reading this month's egress doubles as the store check: if the store
+	// is down the result could never be saved, so fail now rather than
+	// after a full test.
+	checkCtx, cancel := context.WithTimeout(r.Context(), storeCheckTimeout)
+	used, err := h.d.Store.EgressThisMonth(checkCtx)
+	cancel()
+	if err != nil {
+		slog.Error("api: store check failed", "err", err)
+		writeError(w, http.StatusServiceUnavailable, msgStoreDown)
+		return
+	}
 	tester := h.d.Hasher.TesterID(ip)
 	if !h.d.Limiter.Allow(tester) {
 		writeError(w, http.StatusTooManyRequests, msgRateLimited)
@@ -181,7 +200,7 @@ func (h *handler) start(w http.ResponseWriter, r *http.Request) {
 	}
 
 	run := &testRun{h: h, connType: req.ConnType, loc: loc, tester: tester}
-	skip := h.loadSkip(r.Context(), req.Load)
+	skip := h.loadSkip(req.Load, used)
 	if skip == "" {
 		run.token, run.meter = h.d.Loads.New()
 	}
@@ -193,8 +212,10 @@ func (h *handler) start(w http.ResponseWriter, r *http.Request) {
 		Ended:       run.ended,
 		Done:        run.done,
 	})
-	if err != nil {
-		// A test that never started doesn't use the tester's quota.
+	if errors.Is(err, rtc.ErrBusy) {
+		// Turned away because the server is full: that doesn't use the
+		// tester's quota. Other failures do, so they can't be repeated
+		// without limit.
 		h.d.Limiter.Refund(tester)
 	}
 	// Start's error text is never logged or returned: it may carry client
@@ -213,25 +234,30 @@ func (h *handler) start(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, startResponse{SDP: answer, LoadToken: run.token, LoadSkip: skip})
 }
 
-// loadSkip decides up front whether the busy-line phase may run: "" if it
-// may, otherwise the reason it is skipped.
-func (h *handler) loadSkip(ctx context.Context, want bool) string {
+// loadSkip decides up front whether the busy-line phase may run, given
+// this month's egress so far: "" if it may, otherwise the reason it is
+// skipped.
+func (h *handler) loadSkip(want bool, used int64) string {
 	switch {
 	case !want:
 		return "off"
 	case h.d.LoadDisabled:
 		return "disabled"
-	}
-	used, err := h.d.Store.EgressThisMonth(ctx)
-	if err != nil {
-		// Without the counter we can't tell whether the budget is spent.
-		slog.Error("api: reading egress failed, skipping busy-line", "err", err)
-		return "budget"
-	}
-	if used >= h.d.EgressCapBytes {
+	case used >= egressAllowance(h.d.EgressCapBytes, h.d.Now()):
 		return "budget"
 	}
 	return ""
+}
+
+// egressAllowance is how much of capBytes this UTC month may have used by
+// now: the cap paced over the month plus a burst of egressBurstPercent,
+// never more than the cap.
+func egressAllowance(capBytes int64, now time.Time) int64 {
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	frac := float64(now.Sub(start)) / float64(start.AddDate(0, 1, 0).Sub(start))
+	paced := int64(float64(capBytes)*frac) + capBytes*egressBurstPercent/100
+	return min(paced, capBytes)
 }
 
 // clientIP is the TCP peer, or behind a trusted proxy the first
