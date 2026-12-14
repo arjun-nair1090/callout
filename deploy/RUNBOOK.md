@@ -162,12 +162,18 @@ Then open the Pages site and run a full test from a phone on Wi-Fi, and another 
 - **Logs**: `docker compose logs -f server` (also `caddy`, `postgres`, `geoipupdate`). Callout and
   Caddy write no client IPs to logs: Caddy has no access log, and its error and TLS-handshake
   loggers, which would include addresses, are excluded in the Caddyfile. Logs rotate (3 files of 10 MB per service).
+- **Diagnosing upstream failures**: because those Caddy loggers are excluded for privacy, a 502 or other
+  proxy failure leaves no trace in `docker compose logs caddy`. Look at the server instead:
+  `docker compose logs server` (and `docker compose ps` to see whether it is restarting).
 - **Back up Postgres**:
   `docker compose exec -T postgres pg_dump -U callout callout | gzip > callout-$(date +%F).sql.gz`
 - **Monthly egress counter** (busy-line is skipped once it reaches `CALLOUT_EGRESS_CAP_GB`; months are UTC):
   `docker compose exec postgres psql -U callout -c "SELECT month, round(bytes/1e9,1) AS gb FROM egress_monthly ORDER BY month DESC LIMIT 3;"`
 
 ## Local smoke test
+
+This needs Docker Compose v2.24.4 or newer (`docker compose version`): the override file uses the
+`!override` tag to replace the server's volumes and Caddy's ports, which older versions do not support.
 
 To check the whole stack on your own machine (Docker only, no MaxMind account), create a throwaway
 env file **outside the repo** with `API_DOMAIN=localhost`, `CALLOUT_PUBLIC_IP=127.0.0.1`,
