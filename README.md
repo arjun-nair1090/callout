@@ -240,7 +240,8 @@ request's IP for two things during `POST /api/test/start`, and then drops it:
    address also share a tester ID and a rate limit.
 
 The tester ID is used for the map's distinct-tester threshold and for the rate limit of **10 tests per hour**
-(a test the server fails to start isn't counted).
+(a test turned away because the server is busy, or refused because results can't be saved right now,
+isn't counted).
 
 **What is stored for each test:**
 
