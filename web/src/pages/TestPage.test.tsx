@@ -266,6 +266,33 @@ describe('TestPage', () => {
     expect(screen.getByText('Loss so far').closest('div')).toHaveTextContent('Clean')
   })
 
+  it('marks download and upload skipped when the busy-line slot is refused, and fills the progress bar', async () => {
+    const user = userEvent.setup()
+    let report!: (p: Progress) => void
+    mocks.runTest.mockImplementation((_c, _l, onProgress: (p: Progress) => void) => {
+      report = onProgress
+      return new Promise<TestOutcome>(() => {})
+    })
+    renderAt('/?conn=wifi')
+    await user.click(startButton())
+    const idle = Array.from({ length: 590 }, () => ({ rtt: 20, phase: 'idle' as const }))
+    act(() => report({ phase: 'idle', done: 580, total: 1000, points: idle }))
+    // The server cuts the total to the probes sent when it skips the load.
+    act(() => report({ phase: 'idle', done: 600, total: 600, points: idle }))
+
+    const steps = within(screen.getByRole('list', { name: 'Test phases' })).getAllByRole('listitem')
+    expect(steps).toHaveLength(3)
+    expect(steps[0]).toHaveClass('is-done')
+    expect(steps[1]).toHaveClass('is-skipped')
+    expect(steps[1]).toHaveTextContent(/Download\s*Skipped/)
+    expect(steps[2]).toHaveClass('is-skipped')
+    expect(steps[2]).toHaveTextContent(/Upload\s*Skipped/)
+    for (const s of steps) expect(s).not.toHaveAttribute('aria-current')
+    const bar = screen.getByRole('progressbar', { name: 'Test progress' })
+    expect(bar).toHaveAttribute('max', '600')
+    expect(bar).toHaveAttribute('value', '600')
+  })
+
   it('shows only the idle phase when busy-line is off', async () => {
     const user = userEvent.setup()
     let report!: (p: Progress) => void

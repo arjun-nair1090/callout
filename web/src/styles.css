@@ -542,6 +542,10 @@ h3 {
   border-top-color: color-mix(in srgb, var(--phase) 45%, var(--line));
 }
 
+.phase-step.is-skipped {
+  border-top-style: dashed;
+}
+
 .phase-step[aria-current='step'] {
   border-top-color: var(--phase);
   background: color-mix(in srgb, var(--phase) 9%, transparent);

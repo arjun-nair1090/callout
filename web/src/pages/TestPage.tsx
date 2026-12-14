@@ -115,19 +115,27 @@ function LiveStat({ label, text, metric, value, className = '' }: {
   )
 }
 
-function PhaseSteps({ steps, current }: { steps: PlanStep[]; current: number }) {
+// PhaseSteps shows the planned phases. Steps from `ran` on were skipped
+// (the busy-line was refused mid-test); `current` is -1 once all have run.
+function PhaseSteps({ steps, current, ran }: { steps: PlanStep[]; current: number; ran: number }) {
   return (
     <ol className="phase-steps" aria-label="Test phases">
-      {steps.map((s, i) => (
-        <li
-          key={s.phase}
-          className={`phase-step phase-${s.phase}${i < current ? ' is-done' : ''}`}
-          aria-current={i === current ? 'step' : undefined}
-        >
-          <span className="phase-step-name">{PHASE_NAME[s.phase]}</span>
-          <span className="phase-step-time num">{Math.round((s.probes * PROBE_INTERVAL_MS) / 1000)} s</span>
-        </li>
-      ))}
+      {steps.map((s, i) => {
+        const skipped = i >= ran
+        const state = skipped ? ' is-skipped' : i < current || current < 0 ? ' is-done' : ''
+        return (
+          <li
+            key={s.phase}
+            className={`phase-step phase-${s.phase}${state}`}
+            aria-current={i === current ? 'step' : undefined}
+          >
+            <span className="phase-step-name">{PHASE_NAME[s.phase]}</span>
+            <span className="phase-step-time num">
+              {skipped ? 'Skipped' : `${Math.round((s.probes * PROBE_INTERVAL_MS) / 1000)} s`}
+            </span>
+          </li>
+        )
+      })}
     </ol>
   )
 }
@@ -146,6 +154,9 @@ export default function TestPage() {
   })
   const [status, setStatus] = useState<Status>({ kind: 'ready' })
   const [progress, setProgress] = useState<Progress | null>(null)
+  // The largest probe total reported: the plan as first announced. A smaller
+  // total later means the server skipped the busy-line phases.
+  const [plannedTotal, setPlannedTotal] = useState(0)
   const abortRef = useRef<AbortController | null>(null)
 
   // Leaving the page stops a running test and its load.
@@ -174,9 +185,14 @@ export default function TestPage() {
     abortRef.current = ctrl
     setStatus({ kind: 'running' })
     setProgress(null)
+    setPlannedTotal(0)
+    const onProgress = (p: Progress) => {
+      setProgress(p)
+      setPlannedTotal((t) => Math.max(t, p.total))
+    }
     let out: TestOutcome
     try {
-      out = await runTest(conn, load, setProgress, { signal: ctrl.signal })
+      out = await runTest(conn, load, onProgress, { signal: ctrl.signal })
     } catch {
       out = { kind: 'error', message: MSG_START_FAILED }
     }
@@ -193,8 +209,12 @@ export default function TestPage() {
   }
 
   const stats = progress ? liveStats(progress) : null
-  const steps = progress && progress.total > 0 ? plan(progress.total) : []
+  const steps = progress && progress.total > 0 ? plan(plannedTotal) : []
+  // The phases that run: fewer than planned once the server cut the total.
+  const runSteps = progress && progress.total > 0 ? plan(progress.total) : []
   const phase = progress?.phase ?? 'idle'
+  // After a cut, the phases that ran are all done once every probe is sent.
+  const finishedEarly = runSteps.length < steps.length && progress !== null && progress.done >= progress.total
 
   return (
     <main className="page test-page">
@@ -265,7 +285,11 @@ export default function TestPage() {
             )}
           </div>
           {steps.length > 0 && (
-            <PhaseSteps steps={steps} current={Math.max(0, steps.findIndex((s) => s.phase === phase))} />
+            <PhaseSteps
+              steps={steps}
+              ran={runSteps.length}
+              current={finishedEarly ? -1 : Math.max(0, steps.findIndex((s) => s.phase === phase))}
+            />
           )}
           {stats && (
             <dl className="stats live-stats">
@@ -281,7 +305,7 @@ export default function TestPage() {
               {!Number.isNaN(stats.loaded) && <LiveStat label="Ping under load" text={formatMs(stats.loaded)} />}
             </dl>
           )}
-          <RttChart points={progress?.points ?? []} total={progress?.total ?? 0} plan={steps} />
+          <RttChart points={progress?.points ?? []} total={progress?.total ?? 0} plan={runSteps} />
         </section>
       )}
     </main>
