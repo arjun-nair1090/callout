@@ -3,9 +3,11 @@
 package geo
 
 import (
+	"log/slog"
 	"net/netip"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/oschwald/geoip2-golang/v2"
@@ -39,8 +41,11 @@ type MaxMind struct {
 	asn, city *geoip2.Reader
 	asnMod    time.Time
 	cityMod   time.Time
-	lastCheck time.Time
-	checking  sync.Mutex // serialises reload checks
+	closed    bool
+
+	lastCheck             atomic.Int64 // unix nanos of the last reload check
+	checking              sync.Mutex   // held (via TryLock) by the one goroutine checking
+	asnFailed, cityFailed time.Time    // mtimes whose reload failed; guarded by checking
 }
 
 // OpenMaxMind opens both databases.
@@ -54,7 +59,7 @@ func OpenMaxMind(asnPath, cityPath string) (*MaxMind, error) {
 		m.asn.Close()
 		return nil, err
 	}
-	m.lastCheck = m.now()
+	m.lastCheck.Store(m.now().UnixNano())
 	return m, nil
 }
 
@@ -74,6 +79,7 @@ func openDB(path string) (*geoip2.Reader, time.Time, error) {
 func (m *MaxMind) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.closed = true
 	e1 := m.asn.Close()
 	e2 := m.city.Close()
 	if e1 != nil {
@@ -89,36 +95,46 @@ func (m *MaxMind) currentCity() *geoip2.Reader {
 }
 
 // maybeReload re-opens changed files, at most once per interval. A failed
-// reload keeps the existing reader.
+// reload keeps the existing reader and is logged once per failing mtime.
+// It never blocks: if another goroutine is already checking, it returns.
 func (m *MaxMind) maybeReload() {
-	m.checking.Lock()
-	defer m.checking.Unlock()
 	now := m.now()
-	if now.Sub(m.lastCheck) < reloadCheckInterval {
+	if now.UnixNano()-m.lastCheck.Load() < int64(reloadCheckInterval) {
 		return
 	}
-	m.lastCheck = now
+	if !m.checking.TryLock() {
+		return
+	}
+	defer m.checking.Unlock()
+	if now.UnixNano()-m.lastCheck.Load() < int64(reloadCheckInterval) {
+		return
+	}
+	m.lastCheck.Store(now.UnixNano())
 
 	m.mu.RLock()
+	closed := m.closed
 	asnMod, cityMod := m.asnMod, m.cityMod
 	m.mu.RUnlock()
+	if closed {
+		return
+	}
 
-	var newASN, newCity *geoip2.Reader
-	var newASNMod, newCityMod time.Time
-	if fi, err := os.Stat(m.asnPath); err == nil && !fi.ModTime().Equal(asnMod) {
-		if r, mod, err := openDB(m.asnPath); err == nil {
-			newASN, newASNMod = r, mod
-		}
-	}
-	if fi, err := os.Stat(m.cityPath); err == nil && !fi.ModTime().Equal(cityMod) {
-		if r, mod, err := openDB(m.cityPath); err == nil {
-			newCity, newCityMod = r, mod
-		}
-	}
+	newASN, newASNMod := m.reloadOne(m.asnPath, asnMod, &m.asnFailed)
+	newCity, newCityMod := m.reloadOne(m.cityPath, cityMod, &m.cityFailed)
 	if newASN == nil && newCity == nil {
 		return
 	}
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		if newASN != nil {
+			newASN.Close()
+		}
+		if newCity != nil {
+			newCity.Close()
+		}
+		return
+	}
 	oldASN, oldCity := m.asn, m.city
 	if newASN != nil {
 		m.asn, m.asnMod = newASN, newASNMod
@@ -137,6 +153,28 @@ func (m *MaxMind) maybeReload() {
 	if oldCity != nil {
 		oldCity.Close()
 	}
+}
+
+// reloadOne returns a new reader when the file at path has a different mtime
+// from cur. Failures are logged (path and error only) once per failing mtime.
+func (m *MaxMind) reloadOne(path string, cur time.Time, failed *time.Time) (*geoip2.Reader, time.Time) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		slog.Error("geo: stat database failed", "path", path, "err", err)
+		return nil, time.Time{}
+	}
+	mod := fi.ModTime()
+	if mod.Equal(cur) || mod.Equal(*failed) {
+		return nil, time.Time{}
+	}
+	r, _, err := openDB(path)
+	if err != nil {
+		*failed = mod
+		slog.Error("geo: reload database failed, keeping previous", "path", path, "err", err)
+		return nil, time.Time{}
+	}
+	*failed = time.Time{}
+	return r, mod
 }
 
 // Lookup implements Lookup.

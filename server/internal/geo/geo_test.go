@@ -4,6 +4,8 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -103,7 +105,7 @@ func TestMaxMindReload(t *testing.T) {
 	defer m.Close()
 	now := time.Now()
 	m.now = func() time.Time { return now }
-	m.lastCheck = now
+	m.lastCheck.Store(now.UnixNano())
 
 	// Touch the city file so its mtime changes; within a minute no reload.
 	future := now.Add(time.Hour)
@@ -149,4 +151,66 @@ func copyFile(t *testing.T, src, dst string) {
 	if err := os.WriteFile(dst, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestMaxMindConcurrentReload(t *testing.T) {
+	dir := t.TempDir()
+	asn := filepath.Join(dir, "asn.mmdb")
+	city := filepath.Join(dir, "city.mmdb")
+	copyFile(t, "testdata/GeoLite2-ASN-Test.mmdb", asn)
+	copyFile(t, "testdata/GeoLite2-City-Test.mmdb", city)
+	m, err := OpenMaxMind(asn, city)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now()
+	var tick atomic.Int64
+	m.now = func() time.Time { return base.Add(time.Duration(tick.Load()) * 30 * time.Second) }
+	m.lastCheck.Store(base.UnixNano())
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if loc := m.Lookup(netip.MustParseAddr("81.2.69.142")); loc.Country != "GB" {
+					t.Errorf("lookup = %+v", loc)
+					return
+				}
+				if loc := m.Lookup(netip.MustParseAddr("1.128.0.0")); loc.ASN != 1221 {
+					t.Errorf("lookup = %+v", loc)
+					return
+				}
+			}
+		}()
+	}
+	for i := 1; i <= 40; i++ {
+		tick.Add(1)
+		mt := base.Add(time.Duration(i) * time.Hour)
+		os.Chtimes(city, mt, mt)
+		os.Chtimes(asn, mt, mt)
+		if i%10 == 0 {
+			// swap the ASN file for a fresh copy (rename-over fails on Windows
+			// while mapped, which is fine: the old reader is kept).
+			tmp := filepath.Join(dir, "asn.new")
+			copyFile(t, "testdata/GeoLite2-ASN-Test.mmdb", tmp)
+			os.Rename(tmp, asn)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(stop)
+	wg.Wait()
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// After Close, lookups must not reload or panic on the closed readers' swap.
+	tick.Add(10)
+	m.maybeReload()
 }
