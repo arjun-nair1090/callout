@@ -1,7 +1,19 @@
 {
-	# Admin API stays on its default local-only socket. Caddy writes no access
-	# log (none is configured below), so client IPs are never recorded.
+	# Admin API stays on its default local-only socket.
 	admin localhost:2019
+
+	# No HTTP/3: UDP 443 is not open, so don't advertise it via Alt-Svc.
+	servers {
+		protocols h1 h2
+	}
+
+	# Client IPs must never reach the logs. Caddy has no access log unless one
+	# is configured, but it logs 5xx errors (http.log.error), reverse proxy
+	# failures and TLS handshake errors with the full request or remote
+	# address. Drop those loggers from the default log.
+	log {
+		exclude http.log.error http.handlers.reverse_proxy http.stdlib
+	}
 }
 
 {$API_DOMAIN} {

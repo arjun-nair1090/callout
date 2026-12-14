@@ -1,7 +1,14 @@
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:17
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: callout
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
@@ -15,8 +22,9 @@ services:
       retries: 20
 
   geoipupdate:
-    image: maxmindinc/geoipupdate
+    image: maxmindinc/geoipupdate:v8.0.0
     restart: unless-stopped
+    logging: *logging
     environment:
       GEOIPUPDATE_ACCOUNT_ID: ${GEOIPUPDATE_ACCOUNT_ID:?set GEOIPUPDATE_ACCOUNT_ID in deploy/.env}
       GEOIPUPDATE_LICENSE_KEY: ${GEOIPUPDATE_LICENSE_KEY:?set GEOIPUPDATE_LICENSE_KEY in deploy/.env}
@@ -28,6 +36,7 @@ services:
   server:
     build: ../server
     restart: unless-stopped
+    logging: *logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -49,8 +58,9 @@ services:
       - geoip:/geoip:ro
 
   caddy:
-    image: caddy:2
+    image: caddy:2.11
     restart: unless-stopped
+    logging: *logging
     depends_on:
       - server
     ports:

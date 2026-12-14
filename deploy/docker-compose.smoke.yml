@@ -1,0 +1,13 @@
+# Local full-stack check, not for production. Run from deploy/ with a throwaway
+# env file outside the repo (see RUNBOOK, "Local smoke test").
+services:
+  geoipupdate:
+    profiles: [off]
+  server:
+    volumes: !override
+      - ../server/internal/geo/testdata/GeoLite2-ASN-Test.mmdb:/geoip/GeoLite2-ASN.mmdb:ro
+      - ../server/internal/geo/testdata/GeoLite2-City-Test.mmdb:/geoip/GeoLite2-City.mmdb:ro
+  caddy:
+    ports: !override
+      - "${SMOKE_HTTP_PORT:-80}:80"
+      - "${SMOKE_HTTPS_PORT:-443}:443"
