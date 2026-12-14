@@ -177,6 +177,14 @@ func (s *Session) Run(ctx context.Context) (Result, error) {
 			return Result{}, err
 		}
 		if s.hooks.BeforePhase != nil && !s.hooks.BeforePhase(ph.Name) {
+			if seq > 0 {
+				// Tell the client now that the rest is skipped: the total
+				// becomes the probes actually sent.
+				total = int(seq)
+				if err := s.sendProgress(last, int(seq), total); err != nil {
+					return Result{}, err
+				}
+			}
 			break
 		}
 		last = ph.Name
@@ -256,6 +264,8 @@ type phaseMsg struct {
 	Seconds float64 `json:"seconds"`
 }
 
+// progressMsg reports probes sent so far. Total counts every planned phase
+// until BeforePhase skips one; from then on it is the probes actually sent.
 type progressMsg struct {
 	Phase string    `json:"phase"`
 	Done  int       `json:"done"`

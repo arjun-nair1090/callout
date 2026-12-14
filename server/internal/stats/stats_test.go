@@ -76,3 +76,18 @@ func TestBloatGrade(t *testing.T) {
 		}
 	}
 }
+
+func TestSummarizeOddCountMedian(t *testing.T) {
+	s := Summarize(5, []float64{50, 10, 40, 20, 30})
+	if !near(s.MedianMs, 30) {
+		t.Fatalf("median = %v, want 30", s.MedianMs)
+	}
+}
+
+func TestSummarizeSpikeThresholdIsExclusive(t *testing.T) {
+	// Median 20: 70 ms is exactly median + 50, not a spike; 70.1 is one.
+	s := Summarize(5, []float64{20, 20, 20, 70, 70.1})
+	if !near(s.MedianMs, 20) || s.Spikes != 1 {
+		t.Fatalf("median %v spikes %d, want 20 and 1", s.MedianMs, s.Spikes)
+	}
+}

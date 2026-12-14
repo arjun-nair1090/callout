@@ -59,6 +59,9 @@ var (
 	errClosed        = errors.New("rtc: server closed")
 	errGatherTimeout = errors.New("rtc: ICE gathering timed out")
 	errBadPublicIP   = errors.New("rtc: PublicIP is not an IP address")
+	// errPeerConnection replaces Pion's error when a peer connection can't
+	// be created.
+	errPeerConnection = errors.New("rtc: could not create a peer connection")
 )
 
 const (
@@ -74,9 +77,9 @@ var quiet = &logging.DefaultLoggerFactory{Writer: io.Discard, DefaultLogLevel: l
 
 // Server owns the shared WebRTC API and UDP port, and all live sessions.
 type Server struct {
-	cfg Config
-	api *webrtc.API
-	mux ice.UDPMux
+	cfg   Config
+	mux   ice.UDPMux
+	newPC func(webrtc.Configuration) (*webrtc.PeerConnection, error) // the shared API's NewPeerConnection; replaced in tests
 
 	mu       sync.Mutex
 	sessions map[*session]struct{}
@@ -120,10 +123,11 @@ func NewServer(cfg Config) (*Server, error) {
 		}
 	}
 
+	api := webrtc.NewAPI(webrtc.WithSettingEngine(se))
 	return &Server{
 		cfg:      cfg,
-		api:      webrtc.NewAPI(webrtc.WithSettingEngine(se)),
 		mux:      mux,
+		newPC:    api.NewPeerConnection,
 		sessions: make(map[*session]struct{}),
 	}, nil
 }
@@ -167,10 +171,10 @@ func (s *Server) Start(offerSDP string, o StartOpts) (string, error) {
 		}
 	})
 
-	pc, err := s.api.NewPeerConnection(webrtc.Configuration{})
+	pc, err := s.newPC(webrtc.Configuration{})
 	if err != nil {
 		ended()
-		return "", err
+		return "", errPeerConnection
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ss := &session{

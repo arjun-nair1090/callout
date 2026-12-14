@@ -413,18 +413,34 @@ func TestNoFinalProgressWhenNothingSent(t *testing.T) {
 }
 
 func TestProgressTotalCountsAllPhases(t *testing.T) {
-	h := newHarness(fastConfig(), nil, func(n string) bool { return n == "idle" })
+	h := newHarness(fastConfig(), nil, nil)
 	h.run(t)
-	for _, m := range h.sender.messages() {
-		if m[0] != MsgProgress {
-			continue
-		}
-		var p struct{ Total int }
-		if err := json.Unmarshal(m[1:], &p); err != nil {
-			t.Fatal(err)
-		}
+	for _, p := range progressMsgs(t, h.sender.messages()) {
 		if p.Total != 200 {
 			t.Fatalf("total = %d, want 200", p.Total)
+		}
+	}
+}
+
+// When later phases are skipped, the client is told at once: a progress
+// message with the total cut to the probes actually sent, so its progress
+// bar can finish and the skipped phases be marked.
+func TestSkippedPhasesCutTheTotal(t *testing.T) {
+	h := newHarness(fastConfig(), nil, func(n string) bool { return n == "idle" })
+	h.run(t)
+	ps := progressMsgs(t, h.sender.messages())
+	if len(ps) < 3 {
+		t.Fatalf("got %d progress messages", len(ps))
+	}
+	for _, p := range ps[:len(ps)-2] {
+		if p.Total != 200 {
+			t.Fatalf("progress before the skip %+v, want total 200", p)
+		}
+	}
+	// The message sent at the skip, then the final flush.
+	for _, p := range ps[len(ps)-2:] {
+		if p.Total != 100 || p.Done != 100 || p.Phase != "idle" {
+			t.Fatalf("progress after the skip %+v, want done 100 total 100 phase idle", p)
 		}
 	}
 }

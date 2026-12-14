@@ -431,6 +431,21 @@ func TestBadOfferEndsSession(t *testing.T) {
 	}
 }
 
+func TestPeerConnectionErrorHidesPionText(t *testing.T) {
+	s := newTestServer(t, nil)
+	s.newPC = func(webrtc.Configuration) (*webrtc.PeerConnection, error) {
+		return nil, errors.New("pion: candidate 192.0.2.7:5000 failed")
+	}
+	r := newRecorder()
+	_, err := s.Start("offer", r.opts(false, "x"))
+	if !errors.Is(err, errPeerConnection) || strings.Contains(err.Error(), "192.0.2.7") {
+		t.Fatalf("Start err = %v, want errPeerConnection without Pion's text", err)
+	}
+	if n := r.ended.Load(); n != 1 {
+		t.Errorf("Ended called %d times, want 1", n)
+	}
+}
+
 func TestCloseEndsLiveSessions(t *testing.T) {
 	s := newTestServer(t, nil)
 	r := newRecorder()
