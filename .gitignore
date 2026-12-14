@@ -1,0 +1,6 @@
+node_modules/
+dist/
+coverage/
+.env
+*.mmdb
+!server/internal/geo/testdata/*.mmdb
