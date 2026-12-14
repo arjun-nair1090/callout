@@ -91,3 +91,24 @@ func TestLimiterPrunesStaleKeys(t *testing.T) {
 		t.Fatalf("stale keys not pruned, %d remain", n)
 	}
 }
+
+func TestLimiterRefund(t *testing.T) {
+	now := time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)
+	l := NewLimiter(2, time.Hour, clock(&now))
+	l.Refund("nobody") // no-op on an unknown key
+	l.Allow("k")
+	l.Allow("k")
+	l.Refund("k")
+	if !l.Allow("k") {
+		t.Fatal("refunded event still counted")
+	}
+	if l.Allow("k") {
+		t.Fatal("limit not enforced after a refund")
+	}
+	l.Refund("k")
+	l.Refund("k")
+	l.Refund("k") // more refunds than events
+	if n := l.size(); n != 0 {
+		t.Fatalf("fully refunded key kept, %d keys", n)
+	}
+}

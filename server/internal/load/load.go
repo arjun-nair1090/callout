@@ -52,6 +52,13 @@ func (r *Registry) Remove(token string) {
 	r.mu.Unlock()
 }
 
+// Len returns the number of live tokens.
+func (r *Registry) Len() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.meters)
+}
+
 // span records one phase's run: when it started and, once ended, when it ended.
 type span struct {
 	start time.Time

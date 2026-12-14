@@ -34,13 +34,20 @@ import (
 // probe run: BeforePhase per phase, then Ended, then Done. Like the real
 // one, it calls Ended synchronously before returning an error.
 type fakeStarter struct {
-	mu     sync.Mutex
-	err    error
-	offers []string
-	opts   []rtc.StartOpts
+	mu      sync.Mutex
+	err     error
+	onStart func() // called first in every Start
+	offers  []string
+	opts    []rtc.StartOpts
 }
 
 func (f *fakeStarter) Start(offer string, o rtc.StartOpts) (string, error) {
+	f.mu.Lock()
+	onStart := f.onStart
+	f.mu.Unlock()
+	if onStart != nil {
+		onStart()
+	}
 	f.mu.Lock()
 	err := f.err
 	if err == nil {
@@ -60,6 +67,12 @@ func (f *fakeStarter) Start(offer string, o rtc.StartOpts) (string, error) {
 func (f *fakeStarter) setErr(err error) {
 	f.mu.Lock()
 	f.err = err
+	f.mu.Unlock()
+}
+
+func (f *fakeStarter) setOnStart(fn func()) {
+	f.mu.Lock()
+	f.onStart = fn
 	f.mu.Unlock()
 }
 
@@ -88,6 +101,7 @@ type fakeStore struct {
 	insertErr error
 	egressErr error
 	addErr    error
+	getPanic  any // GetTest panics with this when non-nil
 
 	peer       store.Agg
 	peerFilter store.Filter
@@ -117,6 +131,9 @@ func (s *fakeStore) InsertTest(_ context.Context, t *store.Test) error {
 func (s *fakeStore) GetTest(_ context.Context, id string) (store.Test, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.getPanic != nil {
+		panic(s.getPanic)
+	}
 	t, ok := s.tests[id]
 	if !ok {
 		return store.Test{}, store.ErrNotFound
@@ -344,7 +361,7 @@ func (e *env) download(t *testing.T, token string) *stream {
 	if ct := res.Header.Get("Content-Type"); ct != "application/octet-stream" {
 		t.Errorf("Content-Type = %q", ct)
 	}
-	if cc := res.Header.Get("Cache-Control"); cc != "no-store" {
+	if cc := res.Header.Get("Cache-Control"); cc != "no-store, no-transform" {
 		t.Errorf("Cache-Control = %q", cc)
 	}
 	s := &stream{ended: make(chan time.Time, 1)}
@@ -477,6 +494,21 @@ func TestStartRateLimited(t *testing.T) {
 	}
 }
 
+func TestFailedStartsDontUseQuota(t *testing.T) {
+	e := newEnv(t, nil)
+	e.rtc.setErr(rtc.ErrBusy)
+	body := `{"sdp":"offer","connType":"wifi","load":false}`
+	for i := range 11 {
+		if code, _, _ := e.start(t, body, nil); code != 503 {
+			t.Fatalf("busy start %d: status %d, want 503", i+1, code)
+		}
+	}
+	e.rtc.setErr(nil)
+	if code, sr, _ := e.start(t, body, nil); code != 200 {
+		t.Fatalf("start after 11 busy responses: status %d (%s)", code, sr.Error)
+	}
+}
+
 func TestStartBusy(t *testing.T) {
 	e := newEnv(t, nil)
 	e.rtc.setErr(rtc.ErrBusy)
@@ -495,12 +527,15 @@ func TestStartErrors(t *testing.T) {
 		code int
 		msg  string
 	}{
+		{rtc.ErrBusy, 503, "Callout is busy right now. Try again in a minute."},
 		{rtc.ErrBadOffer, 400, "Invalid connection offer"},
 		{errors.New("pion: something about 192.0.2.44:5000"), 500, "Something went wrong. Try again."},
 	}
 	for _, c := range cases {
-		e := newEnv(t, func(d *Deps) { d.Slots = load.NewSlots(1) })
+		e := newEnv(t, nil)
 		e.rtc.setErr(c.err)
+		tokensDuringStart := -1
+		e.rtc.setOnStart(func() { tokensDuringStart = e.deps.Loads.Len() })
 		code, sr, m := e.start(t, `{"sdp":"offer","connType":"wifi","load":true}`, nil)
 		if code != c.code || sr.Error != c.msg {
 			t.Errorf("%v: status %d error %q", c.err, code, sr.Error)
@@ -508,8 +543,11 @@ func TestStartErrors(t *testing.T) {
 		if len(m) != 1 {
 			t.Errorf("%v: response %v, want only error", c.err, m)
 		}
-		if !e.deps.Slots.TryAcquire() {
-			t.Errorf("%v: slot held after failed start", c.err)
+		if tokensDuringStart != 1 {
+			t.Errorf("%v: %d load tokens during Start, want 1", c.err, tokensDuringStart)
+		}
+		if n := e.deps.Loads.Len(); n != 0 {
+			t.Errorf("%v: %d load tokens left after a failed start, want 0", c.err, n)
 		}
 	}
 }
@@ -730,8 +768,8 @@ func TestDownRejectsHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if res.StatusCode != 405 {
-		t.Errorf("HEAD: status %d, want 405", res.StatusCode)
+	if res.StatusCode != 405 || res.Header.Get("Allow") != "GET" {
+		t.Errorf("HEAD: status %d Allow %q, want 405 with Allow: GET", res.StatusCode, res.Header.Get("Allow"))
 	}
 	if n := meter.Bytes("download"); n != 0 {
 		t.Errorf("meter counted %d bytes for a HEAD request", n)
@@ -746,7 +784,7 @@ func TestDownStreamsAndStopsOnPhaseChange(t *testing.T) {
 	phases(o, "idle", "download")
 
 	s := e.download(t, sr.LoadToken)
-	waitFor(t, "1 MB downloaded", func() bool { return s.n.Load() > 2<<20 })
+	waitFor(t, "2 MB downloaded", func() bool { return s.n.Load() > 2<<20 })
 	phases(o, "upload")
 	changed := time.Now()
 	ended := s.waitEnd(t, 2*time.Second)
@@ -803,6 +841,9 @@ func TestUpCountsBytes(t *testing.T) {
 	if res.StatusCode != 200 || body["bytes"] != 300_000 {
 		t.Errorf("status %d body %v, want 200 {bytes:300000}", res.StatusCode, body)
 	}
+	if cc := res.Header.Get("Cache-Control"); cc != "no-store, no-transform" {
+		t.Errorf("Cache-Control = %q", cc)
+	}
 	if n := meter.Bytes("upload"); n != 300_000 {
 		t.Errorf("meter upload bytes = %d", n)
 	}
@@ -819,7 +860,7 @@ func TestLeaveDuringLoadReleasesSlot(t *testing.T) {
 	}
 
 	s := e.download(t, sr.LoadToken)
-	waitFor(t, "bytes downloaded", func() bool { return s.n.Load() > 1<<20 })
+	waitFor(t, "1 MB downloaded", func() bool { return s.n.Load() > 1<<20 })
 	o.Ended() // the client left mid-download
 	s.waitEnd(t, time.Second)
 
@@ -1061,6 +1102,19 @@ func TestCORSPreflight(t *testing.T) {
 			t.Errorf("%s: Allow-Origin = %q", p, res.Header.Get("Access-Control-Allow-Origin"))
 		}
 	}
+	// Error responses carry it too, so the browser can read the message.
+	code, _, _ := e.start(t, `{"sdp":"offer","connType":"dialup"}`, nil)
+	req, _ = http.NewRequest("POST", e.srv.URL+"/api/test/start", strings.NewReader(`{"sdp":"offer","connType":"dialup"}`))
+	if res, err = e.srv.Client().Do(req); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if code != 400 || res.StatusCode != 400 || res.Header.Get("Access-Control-Allow-Origin") != origin {
+		t.Errorf("POST 400: status %d Allow-Origin %q", res.StatusCode, res.Header.Get("Access-Control-Allow-Origin"))
+	}
+	if res, _ := e.get(t, "/api/test/start"); res.StatusCode != 405 || res.Header.Get("Access-Control-Allow-Origin") != origin {
+		t.Errorf("mux 405: status %d Allow-Origin %q", res.StatusCode, res.Header.Get("Access-Control-Allow-Origin"))
+	}
 	res, raw := e.get(t, "/healthz")
 	if res.StatusCode != 200 || string(raw) != "ok" {
 		t.Errorf("healthz: %d %q", res.StatusCode, raw)
@@ -1091,6 +1145,23 @@ func TestTrustProxy(t *testing.T) {
 	}
 	if ips := e.geo.lookedUp(); len(ips) != 1 || ips[0] != netip.MustParseAddr("127.0.0.1") {
 		t.Errorf("untrusted: geo looked up %v", ips)
+	}
+}
+
+func TestTrustProxyRequiresForwardedFor(t *testing.T) {
+	e := newEnv(t, func(d *Deps) { d.TrustProxy = true })
+	body := `{"sdp":"offer","connType":"wifi","load":false}`
+	for _, hdr := range []map[string]string{nil, {"X-Forwarded-For": "not-an-ip"}, {"X-Forwarded-For": " , 203.0.113.9"}} {
+		code, sr, _ := e.start(t, body, hdr)
+		if code != 400 || sr.Error == "" {
+			t.Errorf("XFF %v: status %d error %q, want 400", hdr, code, sr.Error)
+		}
+	}
+	if n := e.rtc.calls(); n != 0 {
+		t.Errorf("Start called %d times", n)
+	}
+	if ips := e.geo.lookedUp(); len(ips) != 0 {
+		t.Errorf("geo looked up %v; the proxy address must not be used", ips)
 	}
 }
 
@@ -1171,11 +1242,21 @@ func TestNoIPInLogs(t *testing.T) {
 		t.Errorf("start error: status %d error %q", code, sr.Error)
 	}
 
-	out := buf.String()
-	if out == "" {
-		t.Fatal("nothing was logged; the capture is not working")
+	// A handler panic goes through the recovery path, not net/http's panic
+	// log (which prints the client address); its value is not logged.
+	e.store.locked(func() { e.store.getPanic = "lookup failed for " + ip })
+	res, raw := e.get(t, "/api/tests/boom")
+	if res.StatusCode != 500 || !strings.Contains(string(raw), "Something went wrong") {
+		t.Errorf("panic: status %d body %s", res.StatusCode, raw)
 	}
-	if strings.Contains(out, ip) {
-		t.Errorf("client IP appears in logs:\n%s", out)
+
+	out := buf.String()
+	if !strings.Contains(out, "api: handler panic") {
+		t.Errorf("panic was not logged by the recovery path:\n%s", out)
+	}
+	for _, addr := range []string{ip, "127.0.0.1"} {
+		if strings.Contains(out, addr) {
+			t.Errorf("client address %s appears in logs:\n%s", addr, out)
+		}
 	}
 }

@@ -36,8 +36,12 @@ func For(t store.Test, peer store.Agg) Verdict {
 		return Verdict{"home", text}
 
 	case peer.Enough && loss >= 1 && peer.LossPct >= 1:
-		return Verdict{"isp", fmt.Sprintf("Others on %s in %s are losing packets too. This looks like an %s problem. Send them this page.",
+		return Verdict{"isp", fmt.Sprintf("Others on %s in %s are losing packets too. This looks like a problem on %s's network. Send them this page.",
 			isp, state, isp)}
+
+	case peer.Enough && loss >= 1:
+		return Verdict{"lossy", fmt.Sprintf("You're losing %.1f%% of packets on the way to Mumbai, a bit more than others on %s in %s (%.1f%%). It could be your Wi-Fi, your home line or a local %s issue. Test again on a cable or at a different time to narrow it down.",
+			loss, isp, state, peer.LossPct, isp)}
 
 	case loss >= 1:
 		return Verdict{"lossy", fmt.Sprintf("You're losing %.1f%% of packets on the way to Mumbai. There aren't enough tests on %s in %s yet to tell whether it's your line or %s. Share Callout to find out.",
@@ -48,7 +52,11 @@ func For(t store.Test, peer store.Agg) Verdict {
 			math.Round(t.MedianMs), math.Round(t.MedianMs+t.Load.BloatMs), t.Load.Grade)}
 
 	case t.Spikes >= 10:
-		return Verdict{"spiky", fmt.Sprintf("No packet loss, but %d lag spikes. Usually someone else is using the internet, or it's Wi-Fi interference.", t.Spikes)}
+		text := fmt.Sprintf("No packet loss, but %d lag spikes.", t.Spikes)
+		if loss != 0 {
+			text = fmt.Sprintf("Packet loss is low (%.1f%%), but you had %d lag spikes.", loss, t.Spikes)
+		}
+		return Verdict{"spiky", text + " Usually someone else is using the internet, or it's Wi-Fi interference."}
 	}
 
 	text := "Your connection to Mumbai looks clean."

@@ -92,6 +92,21 @@ func (l *Limiter) Allow(key string) bool {
 	return true
 }
 
+// Refund removes key's most recent event, for an action that did not go
+// ahead after Allow counted it.
+func (l *Limiter) Refund(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	ts := l.hits[key]
+	switch len(ts) {
+	case 0:
+	case 1:
+		delete(l.hits, key)
+	default:
+		l.hits[key] = ts[:len(ts)-1]
+	}
+}
+
 func (l *Limiter) prune(ts []time.Time, now time.Time) []time.Time {
 	cut := now.Add(-l.window)
 	i := 0

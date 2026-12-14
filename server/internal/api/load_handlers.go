@@ -13,6 +13,10 @@ const (
 	maxLoadDuration = 12 * time.Second
 )
 
+// noStore keeps load responses out of caches and away from proxies that
+// would compress or otherwise transform them.
+const noStore = "no-store, no-transform"
+
 const (
 	msgBadToken      = "Invalid load token"
 	msgPhaseInactive = "This load phase is not active"
@@ -39,6 +43,7 @@ func (h *handler) acquire(w http.ResponseWriter, r *http.Request, dir string) (*
 func (h *handler) down(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		// A HEAD response would discard the body while the meter counted it.
+		w.Header().Set("Allow", http.MethodGet)
 		writeError(w, http.StatusMethodNotAllowed, msgBadRequest)
 		return
 	}
@@ -50,7 +55,7 @@ func (h *handler) down(w http.ResponseWriter, r *http.Request) {
 
 	hd := w.Header()
 	hd.Set("Content-Type", "application/octet-stream")
-	hd.Set("Cache-Control", "no-store")
+	hd.Set("Cache-Control", noStore)
 	w.WriteHeader(http.StatusOK)
 
 	deadline := time.Now().Add(h.maxLoad)
@@ -91,5 +96,6 @@ func (h *handler) up(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	w.Header().Set("Cache-Control", noStore)
 	writeJSON(w, http.StatusOK, map[string]int64{"bytes": total})
 }

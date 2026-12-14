@@ -43,7 +43,7 @@ func TestHomeUnknownState(t *testing.T) {
 func TestISP(t *testing.T) {
 	tt := test("wifi", "BSNL", "Kerala", stats.Summary{LossPct: 2}, nil)
 	got := For(tt, store.Agg{Enough: true, LossPct: 1.5})
-	check(t, got, "isp", "Others on BSNL in Kerala are losing packets too. This looks like an BSNL problem. Send them this page.")
+	check(t, got, "isp", "Others on BSNL in Kerala are losing packets too. This looks like a problem on BSNL's network. Send them this page.")
 }
 
 func TestLossyNotEnoughPeers(t *testing.T) {
@@ -52,11 +52,11 @@ func TestLossyNotEnoughPeers(t *testing.T) {
 	check(t, got, "lossy", "You're losing 2.0% of packets on the way to Mumbai. There aren't enough tests on Jio in your area yet to tell whether it's your line or Jio. Share Callout to find out.")
 }
 
-func TestLossyPeersCleanButRatioSmall(t *testing.T) {
+func TestLossyComparedWithPeers(t *testing.T) {
 	// Enough peers with low loss, but only 2x worse: neither home nor isp.
 	tt := test("wifi", "ACT", "Telangana", stats.Summary{LossPct: 1.5}, nil)
 	got := For(tt, store.Agg{Enough: true, LossPct: 0.8})
-	check(t, got, "lossy", "You're losing 1.5% of packets on the way to Mumbai. There aren't enough tests on ACT in Telangana yet to tell whether it's your line or ACT. Share Callout to find out.")
+	check(t, got, "lossy", "You're losing 1.5% of packets on the way to Mumbai, a bit more than others on ACT in Telangana (0.8%). It could be your Wi-Fi, your home line or a local ACT issue. Test again on a cable or at a different time to narrow it down.")
 }
 
 func TestLossBeatsBloat(t *testing.T) {
@@ -78,10 +78,16 @@ func TestBloatRoundsMs(t *testing.T) {
 	check(t, got, "bloat", "Your ping jumps from 20 ms to 80 ms when the line is busy (grade C). That's bufferbloat: games lag whenever someone downloads, uploads or streams. Turning on SQM or Smart QoS in your router usually fixes it.")
 }
 
-func TestSpiky(t *testing.T) {
-	tt := test("wifi", "Jio", "Bihar", stats.Summary{LossPct: 0.5, MedianMs: 30, Spikes: 12}, &store.Load{BloatMs: 40, Grade: "B"})
+func TestSpikyNoLoss(t *testing.T) {
+	tt := test("wifi", "Jio", "Bihar", stats.Summary{LossPct: 0, MedianMs: 30, Spikes: 12}, &store.Load{BloatMs: 40, Grade: "B"})
 	got := For(tt, store.Agg{})
 	check(t, got, "spiky", "No packet loss, but 12 lag spikes. Usually someone else is using the internet, or it's Wi-Fi interference.")
+}
+
+func TestSpikyLowLoss(t *testing.T) {
+	tt := test("wifi", "Jio", "Bihar", stats.Summary{LossPct: 0.5, MedianMs: 30, Spikes: 12}, nil)
+	got := For(tt, store.Agg{Enough: true, LossPct: 0.2})
+	check(t, got, "spiky", "Packet loss is low (0.5%), but you had 12 lag spikes. Usually someone else is using the internet, or it's Wi-Fi interference.")
 }
 
 func TestCleanNoLoad(t *testing.T) {

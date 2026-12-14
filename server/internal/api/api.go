@@ -54,7 +54,7 @@ type Deps struct {
 	Slots          *load.Slots
 	EgressCapBytes int64 // busy-line is skipped once this month's egress reaches it
 	LoadDisabled   bool  // never run the busy-line phase
-	TrustProxy     bool  // take the client IP from the first X-Forwarded-For value
+	TrustProxy     bool  // take the client IP from the first X-Forwarded-For value; the proxy must overwrite it
 	AllowedOrigin  string
 	Now            func() time.Time
 }
@@ -191,6 +191,10 @@ func (h *handler) start(w http.ResponseWriter, r *http.Request) {
 		Ended:       run.ended,
 		Done:        run.done,
 	})
+	if err != nil {
+		// A test that never started doesn't use the tester's quota.
+		h.d.Limiter.Refund(tester)
+	}
 	// Start's error text is never logged or returned: it may carry client
 	// candidate addresses.
 	switch {
@@ -228,16 +232,18 @@ func (h *handler) loadSkip(ctx context.Context, want bool) string {
 	return ""
 }
 
-// clientIP is the TCP peer, or the first X-Forwarded-For value behind a
-// trusted proxy.
+// clientIP is the TCP peer, or behind a trusted proxy the first
+// X-Forwarded-For value. Behind the proxy a missing or unparsable value is
+// rejected: falling back to the proxy's own address would lump every such
+// client into one tester.
 func (h *handler) clientIP(r *http.Request) (netip.Addr, bool) {
 	if h.d.TrustProxy {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			first, _, _ := strings.Cut(xff, ",")
-			if ip, err := netip.ParseAddr(strings.TrimSpace(first)); err == nil {
-				return ip.Unmap(), true
-			}
+		first, _, _ := strings.Cut(r.Header.Get("X-Forwarded-For"), ",")
+		ip, err := netip.ParseAddr(strings.TrimSpace(first))
+		if err != nil {
+			return netip.Addr{}, false
 		}
+		return ip.Unmap(), true
 	}
 	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
 		return ap.Addr().Unmap(), true
